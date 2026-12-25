@@ -12,6 +12,19 @@ class ShellService : IShell.Stub() {
     override fun standby(pkg: String, userId: Int) =
         run("am", "set-inactive", "--user", "$userId", pkg, "true")
 
+    override fun processes() = output("ps", "-A", "-w", "-o", "ETIME,NAME")
+
+    override fun foreground() = output("dumpsys", "activity", "activities")
+        .lineSequence()
+        .filter { "ResumedActivity" in it }
+        .firstNotNullOfOrNull { Regex(""" u\d+ ([\w.]+)/""").find(it)?.groupValues?.get(1) }
+        .orEmpty()
+
+    private fun output(vararg cmd: String): String = runCatching {
+        val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+        p.inputStream.bufferedReader().readText().also { p.waitFor() }
+    }.getOrDefault("")
+
     // Argumentos separados, sem "sh -c": o nome do pacote nunca é interpretado.
     private fun run(vararg cmd: String): Boolean = runCatching {
         val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
