@@ -56,17 +56,15 @@ private val inactiveTimeouts = listOf(
 fun SettingsScreen(ready: Boolean, onChange: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { Prefs(context) }
-    val scope = rememberCoroutineScope()
     var version by remember { mutableIntStateOf(0) }
     fun changed() { version++; onChange() }
 
     @Composable
     fun switch(
-        key: String, title: String, summary: String, default: Boolean,
-        after: (Boolean) -> Unit = {}
+        key: String, title: String, summary: String, default: Boolean
     ) {
         val checked = remember(version) { prefs.flag(key, default) }
-        fun set(value: Boolean) { prefs.put(key, value); changed(); after(value) }
+        fun set(value: Boolean) { prefs.put(key, value); changed() }
         ListItem(
             modifier = Modifier.clickable { set(!checked) },
             headlineContent = { Text(title) },
@@ -143,11 +141,7 @@ fun SettingsScreen(ready: Boolean, onChange: () -> Unit, back: () -> Unit) {
         switch(
             "appOps", "App ops",
             "Bloqueia a execução em segundo plano dos apps da lista. Pode causar falhas", false
-        ) { on ->
-            scope.launch {
-                (prefs.list - prefs.set("sync")).forEach { setBackgroundRestriction(context, it, on) }
-            }
-        }
+        )
         switch("suspend", "Suspender em vez de desativar", "O ícone continua na tela inicial", false)
 
         Header("Sobre")

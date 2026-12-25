@@ -54,6 +54,28 @@ class RulesTest {
         assertEquals(Action.NONE, at(30_000, woke))
     }
 
+    @Test fun doesNotInsistAfterStop() {
+        val r = rules.copy(method = Method.STOP_ONLY)
+        val (action, state) = decide(60_000, r, bg, used.copy(leftAt = 0))
+        assertEquals(Action.STOP, action)
+        assertEquals(Action.NONE, decide(90_000, r, bg.copy(hasActivity = false), state).first)
+    }
+
+    @Test fun veryLongNeverStops() {
+        val r = rules.copy(backgroundMs = NEVER)
+        assertEquals(Action.NONE, at(999_000, bg.copy(swiped = true), r))
+    }
+
+    @Test fun pictureInPictureAndOtherUsers() {
+        val dump = """
+            * Task{1 #5 type=standard A=10:com.pip U=0 visible=true mode=pinned}
+              * Hist #0: ActivityRecord{2b u0 com.pip/.Main t5}
+            * Task{3 #6 type=standard A=11:com.clone U=999 visible=false mode=fullscreen}
+              * Hist #0: ActivityRecord{4c u999 com.clone/.Main t6}
+        """
+        assertEquals(setOf("com.pip") to setOf("com.pip"), Parse.activities(dump))
+    }
+
     @Test fun parsers() {
         val dump = """
               topResumedActivity=ActivityRecord{1a u0 com.a/.Main t1}
@@ -76,7 +98,10 @@ class RulesTest {
         )
         assertEquals(
             "com.p",
-            Parse.processes("  PID ELAPSED RSS NAME\n 12 01:02 300 com.p:push").single().pkg
+            Parse.processes(
+                "PID UID ELAPSED RSS NAME\n 12 10001 01:02 300 com.p:push\n" +
+                    " 13 99910001 01:02 300 com.clone"
+            ).single().pkg
         )
     }
 }

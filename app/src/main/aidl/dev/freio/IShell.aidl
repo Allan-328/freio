@@ -8,4 +8,5 @@ interface IShell {
     String snapshot() = 2;
     String run(in String[] cmd) = 3;
     String log() = 4;
+    int brake() = 5;
 }

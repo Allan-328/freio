@@ -7,9 +7,15 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
 import android.os.Process
+import android.provider.AlarmClock
+import android.provider.Telephony
+import android.telecom.TelecomManager
 import android.provider.Settings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -62,6 +68,8 @@ data class Snapshot(
 
 object ShizukuShell {
     private var pending: CompletableDeferred<IShell>? = null
+    private var configured: IBinder? = null
+    private val appOpsLock = Mutex()
 
     fun ready(): Boolean = Shizuku.pingBinder() && !Shizuku.isPreV11() &&
         Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
@@ -88,7 +96,18 @@ object ShizukuShell {
             ).daemon(true).processNameSuffix("shell").tag("shell").version(version)
             Shizuku.bindUserService(args, connection)
         }
-        return withTimeoutOrNull(8_000) { d.await() }.also { if (it == null) pending = null }
+        val shell = withTimeoutOrNull(8_000) { d.await() }
+        if (shell == null) pending = null
+        // Um serviço novo (ou reiniciado) começa sem regras
+        else if (shell.asBinder() != configured) configure(context, shell)
+        return shell
+    }
+
+    private suspend fun configure(context: Context, shell: IShell) {
+        val json = Prefs(context).toJson(protectedPackages(context))
+        withContext(Dispatchers.IO) {
+            runCatching { shell.configure(json) }.onSuccess { configured = shell.asBinder() }
+        }
     }
 
     private suspend fun <T> call(context: Context, block: (IShell) -> T): T? =
@@ -99,9 +118,36 @@ object ShizukuShell {
 
     /** Envia as regras atuais ao motor. */
     suspend fun sync(context: Context) {
-        val json = Prefs(context).toJson(protectedPackages(context))
-        call(context) { it.configure(json) }
+        withContext(Dispatchers.Main) {
+            get(context.applicationContext)?.let { configure(context, it) }
+        }
+        reconcileAppOps(context)
     }
+
+    suspend fun brake(context: Context): Int? = call(context) { it.brake() }?.takeIf { it >= 0 }
+
+    /** Deixa as restrições de app ops iguais à lista, mesmo que a tela feche no meio. */
+    private suspend fun reconcileAppOps(context: Context) = withContext(NonCancellable) {
+        appOpsLock.withLock {
+            val prefs = Prefs(context)
+            val wanted = if (prefs.flag("appOps", false) && prefs.flag("enabled", true)) {
+                prefs.list - prefs.set("sync") - protectedPackages(context)
+            } else emptySet()
+            val applied = prefs.set("restricted")
+            (applied - wanted).forEach {
+                if (restrict(context, it, false)) prefs.put("restricted", prefs.set("restricted") - it)
+            }
+            (wanted - applied).forEach {
+                if (restrict(context, it, true)) prefs.put("restricted", prefs.set("restricted") + it)
+            }
+        }
+    }
+
+    private suspend fun restrict(context: Context, pkg: String, on: Boolean): Boolean =
+        listOf("RUN_IN_BACKGROUND", "RUN_ANY_IN_BACKGROUND").map {
+            run(context, "cmd", "appops", "set", "--user", userId.toString(), pkg, it,
+                if (on) "ignore" else "allow")?.first == 0
+        }.all { it }
 
     /** Devolve (código de saída, texto), ou null sem Shizuku. */
     suspend fun run(context: Context, vararg cmd: String): Pair<Int, String>? {
@@ -143,7 +189,13 @@ fun protectedPackages(context: Context): Set<String> {
     val accessibility = Settings.Secure
         .getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
         .orEmpty().split(':').filter { it.isNotBlank() }.map { it.substringBefore('/') }
+    val dialer = context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage
+    val sms = Telephony.Sms.getDefaultSmsPackage(context)
+    val clock = context.packageManager
+        .resolveActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS), PackageManager.MATCH_DEFAULT_ONLY)
+        ?.activityInfo?.packageName
     return setOfNotNull(
+        dialer, sms, clock,
         context.packageName, "moe.shizuku.privileged.api", launcher, keyboard,
         "android", "com.android.systemui", "com.android.settings", "com.android.phone",
         "com.google.android.gms"

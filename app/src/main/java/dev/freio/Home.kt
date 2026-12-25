@@ -94,14 +94,11 @@ fun HomeScreen(
         list = if (add) prefs.list + (packages - locked) else prefs.list - packages.toSet()
         prefs.put("selected", list)
         onChange()
-        if (prefs.flag("appOps", false)) scope.launch {
-            packages.filter { it !in locked }.forEach {
-                setBackgroundRestriction(context, it, add && it !in prefs.set("sync"))
-            }
-        }
     }
 
     BackHandler(marked.isNotEmpty() || query != null) { marked = emptySet(); query = null }
+
+    BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
 
     val showCore = prefs.flag("showCore", true)
     val showAll = prefs.flag("showAll", true)
@@ -233,7 +230,7 @@ fun HomeScreen(
             floatingActionButton = {
                 if (ready && list.isNotEmpty()) ExtendedFloatingActionButton(onClick = {
                     scope.launch {
-                        val n = brakeNow(context, prefs)
+                        val n = ShizukuShell.brake(context)
                         reload++
                         snackbar.showSnackbar(
                             if (n == null) "Sem conexão com o Shizuku" else "$n app(s) freado(s)"
@@ -529,10 +526,7 @@ private fun AppDialog(
                     if (inList) {
                         option(if (sync) "Não permitir sincronização" else "Permitir sincronização") {
                             toggle("sync", !sync)
-                            if (prefs.flag("appOps", false)) scope.launch {
-                                setBackgroundRestriction(context, app.pkg, sync)
-                                dismiss()
-                            } else dismiss()
+                            dismiss()
                         }
                         option(if (aggressive) "Remover agressivo" else "Definir agressivo") {
                             toggle("aggressive", !aggressive)
@@ -566,30 +560,6 @@ private fun AppDialog(
         },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } }
     )
-}
-
-/** App ops: impede que o app rode em segundo plano. */
-suspend fun setBackgroundRestriction(context: Context, pkg: String, restrict: Boolean) {
-    val mode = if (restrict) "ignore" else "allow"
-    listOf("RUN_IN_BACKGROUND", "RUN_ANY_IN_BACKGROUND").forEach {
-        ShizukuShell.run(context, "cmd", "appops", "set", "--user", userId.toString(), pkg, it, mode)
-    }
-}
-
-/** Freia já os apps da lista que estão rodando, poupando tela atual e música. */
-private suspend fun brakeNow(context: Context, prefs: Prefs): Int? {
-    val snapshot = ShizukuShell.snapshot(context) ?: return null
-    val spared = snapshot.front + protectedPackages(context) +
-        if (prefs.flag("music", true)) snapshot.playing else emptySet()
-    return (prefs.list - spared).filter { it in snapshot.running }.count { pkg ->
-        val user = userId.toString()
-        val result = if (prefs.method == Method.STANDBY_ONLY) {
-            ShizukuShell.run(context, "am", "set-inactive", "--user", user, pkg, "true")
-        } else {
-            ShizukuShell.run(context, "am", "force-stop", "--user", user, pkg)
-        }
-        result?.first == 0
-    }
 }
 
 private fun batteryText(context: Context): String {
