@@ -12,25 +12,53 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 import rikka.shizuku.Shizuku
 
-enum class Mode { STOP, STANDBY }
-
-data class Proc(val count: Int, val time: String)
-data class Snapshot(val running: Map<String, Proc>, val foreground: String)
+val userId: Int get() = Process.myUid() / 100_000
 
 class Prefs(context: Context) {
     private val p = context.getSharedPreferences("freio", Context.MODE_PRIVATE)
-    var selected: Set<String>
-        get() = p.getStringSet("selected", emptySet())!!.toSet()
-        set(v) = p.edit().putStringSet("selected", v).apply()
-    var mode: Mode
-        get() = if (p.getBoolean("standby", false)) Mode.STANDBY else Mode.STOP
-        set(v) = p.edit().putBoolean("standby", v == Mode.STANDBY).apply()
-    var auto: Boolean
-        get() = p.getBoolean("auto", false)
-        set(v) = p.edit().putBoolean("auto", v).apply()
+
+    fun set(key: String): Set<String> = p.getStringSet(key, emptySet())!!.toSet()
+    fun put(key: String, value: Set<String>) = p.edit().putStringSet(key, value).apply()
+    fun flag(key: String, default: Boolean) = p.getBoolean(key, default)
+    fun put(key: String, value: Boolean) = p.edit().putBoolean(key, value).apply()
+    fun int(key: String, default: Int) = p.getInt(key, default)
+    fun put(key: String, value: Int) = p.edit().putInt(key, value).apply()
+    fun text(key: String) = p.getString(key, "")!!
+    fun put(key: String, value: String) = p.edit().putString(key, value).apply()
+
+    /** Lista Freio. A chave "selected" vem das versões anteriores. */
+    val list get() = set("selected")
+    val method get() = Method.entries[int("method", 0)]
+
+    fun minutes(key: String, default: Int): Long =
+        int(key, default).let { if (it < 0) NEVER else it * 60_000L }
+
+    fun toJson(protected: Set<String>): String = JSONObject()
+        .put("enabled", flag("enabled", true))
+        .put("method", method.name)
+        .put("background", minutes("background", 5))
+        .put("inactive", minutes("inactive", 5))
+        .put("noActivity", flag("noActivity", true))
+        .put("music", flag("music", true))
+        .put("autoAggressive", flag("autoAggressive", false))
+        .put("user", userId)
+        .put("list", JSONArray(list.toList()))
+        .put("sync", JSONArray(set("sync").toList()))
+        .put("aggressive", JSONArray(set("aggressive").toList()))
+        .put("protected", JSONArray(protected.toList()))
+        .toString()
 }
+
+data class Proc(val count: Int, val time: String, val rssKb: Long, val adj: Int)
+
+data class Snapshot(
+    val running: Map<String, Proc>, val front: Set<String>, val playing: Set<String>,
+    val services: Set<String>, val whitelist: Set<String>
+)
 
 object ShizukuShell {
     private var pending: CompletableDeferred<IShell>? = null
@@ -53,53 +81,58 @@ object ShizukuShell {
         }
         val d = pending ?: CompletableDeferred<IShell>().also {
             pending = it
+            @Suppress("DEPRECATION")
+            val version = context.packageManager.getPackageInfo(context.packageName, 0).versionCode
             val args = Shizuku.UserServiceArgs(
                 ComponentName(context.packageName, ShellService::class.java.name)
-            ).daemon(false).processNameSuffix("shell").tag("shell").version(2)
+            ).daemon(true).processNameSuffix("shell").tag("shell").version(version)
             Shizuku.bindUserService(args, connection)
         }
-        return withTimeoutOrNull(5_000) { d.await() }.also { if (it == null) pending = null }
+        return withTimeoutOrNull(8_000) { d.await() }.also { if (it == null) pending = null }
     }
 
-    /** Processos por pacote e o app em primeiro plano; null sem Shizuku. */
-    suspend fun snapshot(context: Context): Snapshot? = withContext(Dispatchers.Main) {
-        val shell = get(context) ?: return@withContext null
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val running = shell.processes().lineSequence()
-                    .mapNotNull { line ->
-                        val parts = line.trim().split(Regex("\\s+"), limit = 2)
-                        if (parts.size < 2 || !parts[0].first().isDigit()) null
-                        else parts[1].substringBefore(':') to parts[0]
-                    }
-                    .groupBy({ it.first }, { it.second })
-                    // ETIME: o mais longo é o de mais caracteres e maior valor
-                    .mapValues { (_, t) ->
-                        Proc(t.size, t.maxWith(compareBy<String> { it.length }.thenBy { it }))
-                    }
-                Snapshot(running, shell.foreground())
-            }.getOrNull()
-        }
-    }
-
-    /** Aplica a ação e devolve quantos apps deram certo, ou null sem Shizuku. */
-    suspend fun apply(context: Context, packages: Set<String>, mode: Mode): Int? =
+    private suspend fun <T> call(context: Context, block: (IShell) -> T): T? =
         withContext(Dispatchers.Main) {
-            val shell = get(context) ?: return@withContext null
-            val safe = packages - protectedPackages(context)
-            val user = Process.myUid() / 100_000
-            withContext(Dispatchers.IO) {
-                safe.count { pkg ->
-                    runCatching {
-                        if (mode == Mode.STOP) shell.forceStop(pkg, user)
-                        else shell.standby(pkg, user)
-                    }.getOrDefault(false)
-                }
-            }
+            val shell = get(context.applicationContext) ?: return@withContext null
+            withContext(Dispatchers.IO) { runCatching { block(shell) }.getOrNull() }
         }
+
+    /** Envia as regras atuais ao motor. */
+    suspend fun sync(context: Context) {
+        val json = Prefs(context).toJson(protectedPackages(context))
+        call(context) { it.configure(json) }
+    }
+
+    /** Devolve (código de saída, texto), ou null sem Shizuku. */
+    suspend fun run(context: Context, vararg cmd: String): Pair<Int, String>? {
+        val raw = call(context) { it.run(arrayOf(*cmd)) } ?: return null
+        return (raw.substringBefore('\n').toIntOrNull() ?: -1) to raw.substringAfter('\n')
+    }
+
+    suspend fun log(context: Context): String? = call(context) { it.log() }
+
+    suspend fun snapshot(context: Context): Snapshot? = call(context) { shell ->
+        val o = JSONObject(shell.snapshot())
+        fun set(name: String): Set<String> {
+            val a = o.getJSONArray(name)
+            return (0 until a.length()).map { a.getString(it) }.toSet()
+        }
+        val array = o.getJSONArray("procs")
+        val running = (0 until array.length()).map { array.getJSONArray(it) }
+            .groupBy { it.getString(0) }
+            .mapValues { (_, list) ->
+                val oldest = list.map { it.getString(1) }
+                    .maxWith(compareBy<String> { it.length }.thenBy { it })
+                Proc(
+                    list.size, oldest, list.sumOf { it.getLong(2) },
+                    list.minOf { it.getInt(3) }
+                )
+            }
+        Snapshot(running, set("front"), set("playing"), set("services"), set("white"))
+    }
 }
 
-/** Nunca são parados: o próprio app, o Shizuku, o launcher e o teclado atuais. */
+/** Nunca são freados nem desativados. */
 fun protectedPackages(context: Context): Set<String> {
     val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
     val launcher = context.packageManager
@@ -107,9 +140,12 @@ fun protectedPackages(context: Context): Set<String> {
     val keyboard = Settings.Secure
         .getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
         ?.substringBefore('/')
+    val accessibility = Settings.Secure
+        .getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        .orEmpty().split(':').filter { it.isNotBlank() }.map { it.substringBefore('/') }
     return setOfNotNull(
         context.packageName, "moe.shizuku.privileged.api", launcher, keyboard,
         "android", "com.android.systemui", "com.android.settings", "com.android.phone",
         "com.google.android.gms"
-    )
+    ) + accessibility
 }

@@ -4,8 +4,8 @@ interface IShell {
     // Código reservado pelo Shizuku para encerrar o UserService
     void destroy() = 16777114;
 
-    boolean forceStop(String pkg, int userId) = 1;
-    boolean standby(String pkg, int userId) = 2;
-    String processes() = 3;
-    String foreground() = 4;
+    void configure(String json) = 1;
+    String snapshot() = 2;
+    String run(in String[] cmd) = 3;
+    String log() = 4;
 }

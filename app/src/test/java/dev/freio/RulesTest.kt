@@ -1,0 +1,82 @@
+package dev.freio
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class RulesTest {
+    private val rules = Rules(backgroundMs = 60_000, inactiveMs = 60_000)
+    private val used = State(seenForeground = true)
+    private val bg = Facts(running = true)
+
+    private fun at(time: Long, f: Facts = bg, r: Rules = rules, s: State = used.copy(leftAt = 0)) =
+        decide(time, r, f, s).first
+
+    @Test fun standbyThenStop() {
+        assertEquals(Action.NONE, at(59_000))
+        val (action, state) = decide(60_000, rules, bg, used.copy(leftAt = 0))
+        assertEquals(Action.STANDBY, action)
+        assertEquals(Action.NONE, at(70_000, s = state))
+        assertEquals(Action.STOP, at(120_000, s = state))
+    }
+
+    @Test fun methods() {
+        assertEquals(Action.STOP, at(60_000, r = rules.copy(method = Method.STOP_ONLY)))
+        assertEquals(Action.STANDBY, at(999_000, r = rules.copy(method = Method.STANDBY_ONLY)))
+        assertEquals(Action.NONE, at(999_000, r = rules.copy(backgroundMs = NEVER)))
+    }
+
+    @Test fun foregroundAndMusicAreSafe() {
+        assertEquals(Action.NONE, at(999_000, bg.copy(foreground = true)))
+        assertEquals(Action.NONE, at(999_000, bg.copy(playing = true)))
+        // pausado com notificação: pode ir para standby, mas não é encerrado
+        val paused = bg.copy(mediaSession = true, notification = true)
+        assertEquals(Action.STANDBY, at(999_000, paused))
+    }
+
+    @Test fun serviceWithNotificationUnlessAggressive() {
+        val f = bg.copy(foregroundService = true, notification = true)
+        assertEquals(Action.NONE, at(999_000, f))
+        assertEquals(Action.STOP, at(999_000, f.copy(aggressive = true)))
+        assertEquals(Action.STOP, at(999_000, f, rules.copy(autoAggressive = true)))
+    }
+
+    @Test fun allowSync() {
+        val f = bg.copy(allowSync = true, notification = true)
+        assertEquals(Action.NONE, at(999_000, f))
+        assertEquals(Action.STOP, at(999_000, f.copy(notification = false)))
+    }
+
+    @Test fun swipedAndNoActivity() {
+        assertEquals(Action.STOP, at(1, bg.copy(swiped = true)))
+        val woke = bg.copy(hasActivity = false)
+        assertEquals(Action.STOP, at(30_000, woke, s = State(leftAt = 0)))
+        assertEquals(Action.NONE, at(30_000, woke))
+    }
+
+    @Test fun parsers() {
+        val dump = """
+              topResumedActivity=ActivityRecord{1a u0 com.a/.Main t1}
+              * Hist #0: ActivityRecord{2b u0 com.b/.Main t2}
+        """
+        assertEquals(setOf("com.a") to setOf("com.a", "com.b"), Parse.activities(dump))
+        assertNull(Parse.activities("Permission Denial"))
+        assertEquals(
+            setOf("com.m"),
+            Parse.media("  package=com.m\n  state=PlaybackState {state=PLAYING(3), x}").first
+        )
+        assertEquals(
+            setOf<String>(),
+            Parse.media("  package=com.m\n  state=PlaybackState {state=2, x}").first
+        )
+        assertEquals(setOf("com.n"), Parse.notifications("0|com.n|1|null|10001"))
+        assertEquals(
+            setOf("com.s"),
+            Parse.foregroundServices("* ServiceRecord{9 u0 com.s/.S}\n  isForeground=true")
+        )
+        assertEquals(
+            "com.p",
+            Parse.processes("  PID ELAPSED RSS NAME\n 12 01:02 300 com.p:push").single().pkg
+        )
+    }
+}
