@@ -155,7 +155,7 @@ object Parse {
         return playing to sessions
     }
 
-    /** Saída de `grep . /proc/[0-9]*/oom_score_adj` */
+    /** Saída de um grep nos arquivos oom_score_adj: caminho:valor */
     fun adj(dump: String): Map<Int, Int> = dump.lineSequence().mapNotNull { line ->
         val pid = line.removePrefix("/proc/").substringBefore('/').toIntOrNull()
         val value = line.substringAfterLast(':').trim().toIntOrNull()
