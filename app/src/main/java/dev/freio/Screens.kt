@@ -218,6 +218,24 @@ fun LogScreen(back: () -> Unit) {
 }
 
 @Composable
+fun DiagnosticScreen(back: () -> Unit) {
+    val context = LocalContext.current
+    var report by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { report = diagnose(context) }
+    PageScaffold("Diagnóstico", back) {
+        Column(Modifier.padding(16.dp)) {
+            val text = report
+            if (text == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else {
+                Button(onClick = { copy(context, text) }) { Text("Copiar relatório") }
+                Spacer(Modifier.height(12.dp))
+                SelectionContainer { Text(text, fontFamily = FontFamily.Monospace) }
+            }
+        }
+    }
+}
+
+@Composable
 fun GuideScreen(back: () -> Unit) {
     PageScaffold("Guia", back) {
         Text(

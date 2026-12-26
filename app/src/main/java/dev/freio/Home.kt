@@ -142,6 +142,9 @@ fun HomeScreen(
                     item("Registro de ações", { Icon(Icons.AutoMirrored.Filled.List, null) }) {
                         open(Page.LOG)
                     }
+                    item("Diagnóstico", { Icon(Icons.Filled.Check, null) }) {
+                        open(Page.DIAGNOSTIC)
+                    }
                     item("Opções do desenvolvedor", { Icon(Icons.Filled.Build, null) }) {
                         runCatching {
                             context.startActivity(
@@ -541,6 +544,10 @@ private fun AppDialog(
                     }
                 } else {
                     if (disabled) option("Ativar") { toggleDisabled() }
+                    if (inList) option("Remover da lista Freio") {
+                        setList(false)
+                        dismiss()
+                    }
                     Text(
                         if (app.kind == Kind.OS) "(Processo do Android)" else "(App protegido)",
                         Modifier.padding(vertical = 12.dp)

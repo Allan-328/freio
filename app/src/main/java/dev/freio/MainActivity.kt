@@ -14,7 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import rikka.shizuku.Shizuku
 
-enum class Page { HOME, SETTINGS, COMMAND, LOG, GUIDE }
+enum class Page { HOME, SETTINGS, COMMAND, LOG, GUIDE, DIAGNOSTIC }
 
 class MainActivity : ComponentActivity() {
     private var shizukuReady by mutableStateOf(false)
@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
                     )
                     Page.COMMAND -> CommandScreen { page = Page.HOME }
                     Page.LOG -> LogScreen { page = Page.HOME }
+                    Page.DIAGNOSTIC -> DiagnosticScreen { page = Page.HOME }
                     Page.GUIDE -> GuideScreen { page = Page.HOME }
                 }
             }
