@@ -130,13 +130,13 @@ fun explain(now: Long, rules: Rules, f: Facts, s: State): Status {
 enum class Section(val title: String, val hint: String) {
     IN_USE("Em uso", "Na tela agora"),
     LIST_OPEN("Sua lista: abertos", "O selo diz quando fecha, ou por que foi mantido"),
-    LIST_CLOSED("Sua lista: fechados", "Sem nada rodando"),
-    DISABLED("Desativados", "Não rodam até você reativar"),
     RUNNING("Abertos em segundo plano", "Rodando e fora da sua lista"),
     ALWAYS("Sempre ligados", "O Android mantém vivos"),
     CACHED("Guardados na memória", "Em cache: o Android descarta quando precisa"),
+    LIST_CLOSED("Sua lista: fechados", "Sem nada rodando"),
     CLOSED("Fechados", "Sem processo, mas podem voltar sozinhos"),
-    STOPPED("Parados de vez", "Só voltam quando algo os abrir")
+    STOPPED("Parados de vez", "Só voltam quando algo os abrir"),
+    DISABLED("Desativados", "Não rodam até você reativar")
 }
 
 /** [adj] é o oom_score_adj do app, ou null se não há processo. */
@@ -204,6 +204,11 @@ fun etimeMs(text: String): Long {
 }
 
 object Parse {
+    /** Linhas "pacote Idle=true" do get-inactive. */
+    fun idle(text: String): Set<String> = text.lineSequence()
+        .filter { it.trim().endsWith("Idle=true") }
+        .map { it.trim().substringBefore(' ') }.toSet()
+
     private val record = Regex("""ActivityRecord\{\S+ u(\d+) ([\w.]+)/""")
     private val service = Regex("""ServiceRecord\{\S+ u\d+ ([\w.]+)/""")
     private val component = Regex("""(?:realActivity|mActivityComponent|baseActivity)=\{?([\w.]+)/""")

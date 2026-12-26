@@ -245,7 +245,7 @@ fun GuideScreen(back: () -> Unit) {
     PageScaffold("Guia", back) {
         Text(
             """
-            Toque em um app para ver as ações. Segure para marcar vários. Puxe a lista para baixo para atualizar.
+            Toque em um app para ver as ações. Segure para marcar vários. Puxe a lista para baixo para atualizar e arraste para os lados para trocar de aba.
 
             O Exvent só fecha apps da sua lista. Depois que você sai de um deles, ele espera o primeiro tempo, põe em standby, espera o segundo tempo e fecha. Tirar o app dos recentes fecha direto.
 

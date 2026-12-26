@@ -175,4 +175,9 @@ class RulesTest {
         val later = History.add(text, Event(8 * 24 * HOUR, "b", Action.STOP, false))
         assertEquals(1, History.parse(later).size)
     }
+
+    @Test fun standbyList() {
+        val out = "com.a Idle=true\ncom.b Idle=false\ncom.c Error: unknown\n"
+        assertEquals(setOf("com.a"), Parse.idle(out))
+    }
 }
