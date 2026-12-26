@@ -131,12 +131,12 @@ enum class Section(val title: String, val hint: String) {
     IN_USE("Em uso", "Na tela agora"),
     LIST_OPEN("Sua lista: abertos", "O selo diz quando fecha, ou por que foi mantido"),
     LIST_CLOSED("Sua lista: fechados", "Sem nada rodando"),
+    DISABLED("Desativados", "Não rodam até você reativar"),
     RUNNING("Abertos em segundo plano", "Rodando e fora da sua lista"),
     ALWAYS("Sempre ligados", "O Android mantém vivos"),
     CACHED("Guardados na memória", "Em cache: o Android descarta quando precisa"),
     CLOSED("Fechados", "Sem processo, mas podem voltar sozinhos"),
-    STOPPED("Parados de vez", "Só voltam quando algo os abrir"),
-    DISABLED("Desativados", "Não rodam até você reativar")
+    STOPPED("Parados de vez", "Só voltam quando algo os abrir")
 }
 
 /** [adj] é o oom_score_adj do app, ou null se não há processo. */
@@ -150,6 +150,50 @@ fun sectionOf(disabled: Boolean, front: Boolean, inList: Boolean, adj: Int?, sto
         adj >= 900 -> Section.CACHED
         else -> Section.RUNNING
     }
+
+const val HOUR = 3_600_000L
+/** Quantas vezes em uma hora um app precisa voltar sozinho para virar aviso. */
+const val COMEBACK_LIMIT = 4
+
+/** [alone]: o app foi fechado sem ter sido aberto por você desde a última vez. */
+data class Event(val at: Long, val pkg: String, val action: Action, val alone: Boolean)
+
+data class AppStats(val pkg: String, val closes: Int, val alone: Int, val last: Long)
+
+/** Uma linha por ação, da mais nova para a mais antiga. */
+object History {
+    private const val KEEP = 500
+    private const val AGE = 7 * 24 * HOUR
+
+    fun parse(text: String): List<Event> = text.lineSequence().mapNotNull { line ->
+        val p = line.split('|')
+        val at = p.getOrNull(0)?.toLongOrNull()
+        val action = Action.entries.firstOrNull { it.name == p.getOrNull(2) }
+        if (p.size != 4 || at == null || action == null) null
+        else Event(at, p[1], action, p[3] == "1")
+    }.toList()
+
+    fun add(text: String, event: Event): String {
+        val line = "${event.at}|${event.pkg}|${event.action.name}|${if (event.alone) 1 else 0}"
+        val old = text.lineSequence().filter {
+            val at = it.substringBefore('|').toLongOrNull()
+            at != null && event.at - at < AGE
+        }
+        return (sequenceOf(line) + old).take(KEEP).joinToString("\n")
+    }
+
+    fun comebacks(events: List<Event>, pkg: String, now: Long): Int = events.count {
+        it.pkg == pkg && it.alone && it.action == Action.STOP && now - it.at < HOUR
+    }
+
+    fun stats(events: List<Event>, since: Long): List<AppStats> = events
+        .filter { it.action == Action.STOP && it.at >= since }
+        .groupBy { it.pkg }
+        .map { (pkg, list) ->
+            AppStats(pkg, list.size, list.count { it.alone }, list.maxOf { it.at })
+        }
+        .sortedByDescending { it.closes }
+}
 
 /** ETIME do ps: [[dias-]horas:]minutos:segundos */
 fun etimeMs(text: String): Long {
@@ -181,7 +225,9 @@ object Parse {
             val match = record.find(line) ?: return@forEach
             recognized = true
             // Linhas de histórico de orientação citam apps que já fecharam
-            if (line.trimStart().startsWith("source=") || "OrientationSource" in line) return@forEach
+            if (line.trimStart().startsWith("source=") || "OrientationSource" in line ||
+                "mLastPausedActivity" in line || "mNoHistoryActivities" in line
+            ) return@forEach
             if (match.groupValues[1].toInt() != user) return@forEach
             val pkg = match.groupValues[2]
             all += pkg

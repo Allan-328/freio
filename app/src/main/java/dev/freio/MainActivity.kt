@@ -17,6 +17,8 @@ import rikka.shizuku.Shizuku
 
 enum class Page { HOME, SETTINGS, COMMAND, LOG, GUIDE, DIAGNOSTIC }
 
+private val sharedHome = HomeState()
+
 class MainActivity : ComponentActivity() {
     private var shizukuReady by mutableStateOf(false)
 
@@ -39,9 +41,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             val prefs = remember { Prefs(this) }
             var theme by remember { mutableIntStateOf(prefs.int("theme", 0)) }
-            var page by remember { mutableStateOf(Page.HOME) }
+            var page by remember {
+                mutableStateOf(
+                    if (intent?.getStringExtra("page") == "history") Page.LOG else Page.HOME
+                )
+            }
             var changes by remember { mutableIntStateOf(0) }
-            val home = remember { HomeState() }
+            val home = sharedHome
 
             // Reenvia as regras ao conectar e a cada mudança
             LaunchedEffect(shizukuReady, changes) {
@@ -65,7 +71,7 @@ class MainActivity : ComponentActivity() {
                         back = { page = Page.HOME }
                     )
                     Page.COMMAND -> CommandScreen { page = Page.HOME }
-                    Page.LOG -> LogScreen { page = Page.HOME }
+                    Page.LOG -> HistoryScreen { page = Page.HOME }
                     Page.DIAGNOSTIC -> DiagnosticScreen { page = Page.HOME }
                     Page.GUIDE -> GuideScreen { page = Page.HOME }
                 }
@@ -87,7 +93,7 @@ class MainActivity : ComponentActivity() {
             !Shizuku.pingBinder() -> toast("Abra o Shizuku e inicie o serviço")
             Shizuku.isPreV11() -> toast("Atualize o Shizuku")
             Shizuku.shouldShowRequestPermissionRationale() ->
-                toast("Libere o exvent dentro do app Shizuku")
+                toast("Libere o Exvent dentro do app Shizuku")
             else -> Shizuku.requestPermission(1)
         }
     }

@@ -70,8 +70,6 @@ object ShizukuShell {
     suspend fun run(context: Context, vararg cmd: String): Pair<Int, String>? =
         if (!ready()) null else withContext(Dispatchers.IO) { Shell.exec(*cmd) }
 
-    fun log(context: Context): String = Prefs(context).text("log")
-
     suspend fun brake(context: Context): Int? = if (!ready()) null else
         withContext(Dispatchers.IO) { Engine.brake(context.applicationContext) }.takeIf { it >= 0 }
 

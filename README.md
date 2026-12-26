@@ -1,4 +1,4 @@
-# exvent
+# Exvent
 
 Gerenciador de apps em segundo plano, com Material You e Shizuku. Uso pessoal.
 

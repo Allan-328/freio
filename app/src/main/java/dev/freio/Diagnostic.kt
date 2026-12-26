@@ -73,7 +73,7 @@ suspend fun diagnose(context: Context): String {
     }
 
     return buildString {
-        appendLine("exvent: diagnóstico")
+        appendLine("Exvent: diagnóstico")
         appendLine("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
         append(connection)
         checks.forEach { appendLine("${if (it.ok) "OK    " else "FALHOU"} ${it.name}: ${it.detail}") }
@@ -86,7 +86,7 @@ private suspend fun connectionReport(context: Context): String {
     fun line(name: String, value: () -> Any?) {
         report.appendLine("$name: " + runCatching { value() }.getOrElse { "erro $it" })
     }
-    line("exvent") {
+    line("Exvent") {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName
     }
     line("Shizuku respondendo") { Shizuku.pingBinder() }
@@ -119,6 +119,7 @@ suspend fun fullReport(context: Context, summary: String): String {
         out.appendLine("$pkg: ${s.text} ${s.at?.let { duration((it - now).coerceAtLeast(0)) }.orEmpty()}")
     }
     out.appendLine("\n=== registro ===\n" + prefs.text("log"))
+    out.appendLine("\n=== histórico ===\n" + prefs.text("events").lines().take(60).joinToString("\n"))
     listOf(
         "atividades" to "dumpsys activity activities | grep -E 'Resumed|Task\\{|ActivityRecord\\{|mode='",
         "recentes" to "dumpsys activity recents | grep -E 'Recent #|realActivity|mActivityComponent'",
@@ -127,7 +128,7 @@ suspend fun fullReport(context: Context, summary: String): String {
         "serviços" to "dumpsys activity services | grep -E 'ServiceRecord\\{|isForeground'",
         "standby" to prefs.list.joinToString("; ") { "echo $it \$(am get-inactive $it)" },
         "memória e bateria" to "dumpsys deviceidle whitelist | head -n 40",
-        "log do app" to "logcat -d -t 2000 --pid=${android.os.Process.myPid()} | grep -E ' [EWF] ' | grep -v -E 'InsetsSource|BpBinder|setInheritRt' | tail -n 100"
+        "log do app" to "logcat -d -t 2000 --pid=${android.os.Process.myPid()} | grep -E ' [EWF] ' | grep -v -E 'InsetsSource|BpBinder|setInheritRt|HWUI|Bitmap|Unknown chunk' | tail -n 100"
     ).forEach { (name, command) ->
         val result = ShizukuShell.run(context, "sh", "-c", "($command) 2>&1 | head -n 250")
         out.appendLine("\n=== $name ===\n" + (result?.second ?: "sem Shizuku"))
@@ -140,7 +141,7 @@ fun save(context: Context, text: String): String = runCatching {
         copy(context, text.take(100_000))
         return "Copiado para a área de transferência"
     }
-    val name = "exvent-diagnostico-${System.currentTimeMillis() / 1000}.txt"
+    val name = "Exvent-diagnostico-${System.currentTimeMillis() / 1000}.txt"
     val values = ContentValues().apply {
         put(MediaStore.Downloads.DISPLAY_NAME, name)
         put(MediaStore.Downloads.MIME_TYPE, "text/plain")

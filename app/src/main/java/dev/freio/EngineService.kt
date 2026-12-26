@@ -13,6 +13,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -21,6 +22,8 @@ class EngineService : Service() {
     private val executor = Executors.newSingleThreadScheduledExecutor()
     private lateinit var wakeLock: PowerManager.WakeLock
     private var connected = true
+    private var downSince = 0L
+    private var warned = false
 
     // Com a tela apagada, segura a CPU só até os tempos limite vencerem
     private val screen = object : BroadcastReceiver() {
@@ -40,7 +43,7 @@ class EngineService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "freio:motor")
             .apply { setReferenceCounted(false) }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel("motor", "Motor do exvent", NotificationManager.IMPORTANCE_MIN)
+            NotificationChannel("motor", "Motor do Exvent", NotificationManager.IMPORTANCE_MIN)
         )
         val notification = notice(true)
         if (Build.VERSION.SDK_INT >= 34) {
@@ -61,10 +64,27 @@ class EngineService : Service() {
                         connected = ready
                         getSystemService(NotificationManager::class.java).notify(1, notice(ready))
                     }
+                    watch(ready)
                     Engine.tick(applicationContext)
                 }
             }, 1, 3, TimeUnit.SECONDS
         )
+    }
+
+    /** Só avisa depois de um minuto fora: logo após ligar o celular ele ainda está subindo. */
+    private fun watch(ready: Boolean) {
+        if (ready) {
+            if (warned) Alerts.shizukuBack(this)
+            downSince = 0
+            warned = false
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (downSince == 0L) downSince = now
+        if (!warned && now - downSince > 60_000 && Prefs(this).flag("alertShizuku", true)) {
+            Alerts.shizukuDown(this)
+            warned = true
+        }
     }
 
     private fun notice(ready: Boolean): Notification {
@@ -73,7 +93,7 @@ class EngineService : Service() {
         )
         return Notification.Builder(this, "motor")
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(if (ready) "exvent ativo" else "exvent parado: inicie o Shizuku")
+            .setContentTitle(if (ready) "Exvent ativo" else "Exvent parado: inicie o Shizuku")
             .setContentIntent(open)
             .build()
     }

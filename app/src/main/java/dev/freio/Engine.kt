@@ -107,9 +107,10 @@ object Engine {
             states.keys.retainAll(facts.keys)
             val now = SystemClock.elapsedRealtime()
             status = facts.mapValues { (pkg, f) ->
-                val (action, state) = decide(now, c.rules, f, states[pkg] ?: State())
+                val before = states[pkg] ?: State()
+                val (action, state) = decide(now, c.rules, f, before)
                 states[pkg] = state
-                perform(context, pkg, action)
+                perform(context, pkg, action, alone = !before.seenForeground)
                 if (action == Action.STOP) Status("Fechado agora")
                 else explain(now, c.rules, f, state)
             }
@@ -119,7 +120,9 @@ object Engine {
         }
     }
 
-    private fun perform(context: Context, pkg: String, action: Action): Boolean {
+    private fun perform(
+        context: Context, pkg: String, action: Action, alone: Boolean = false
+    ): Boolean {
         val user = userId.toString()
         val (name, result) = when (action) {
             Action.STANDBY -> "Standby" to Shell.exec("am", "set-inactive", "--user", user, pkg, "true")
@@ -128,7 +131,22 @@ object Engine {
         }
         val ok = result.first == 0
         note(context, "$name: $pkg" + if (ok) "" else " (falhou)")
+        if (ok) record(context, Event(System.currentTimeMillis(), pkg, action, alone))
         return ok
+    }
+
+    /** Guarda no histórico e avisa quando um app fica voltando sozinho. */
+    private fun record(context: Context, event: Event) {
+        val prefs = Prefs(context)
+        val text = History.add(prefs.text("events"), event)
+        prefs.put("events", text)
+        if (!event.alone || event.action != Action.STOP || !prefs.flag("alertComeback", true)) return
+        val times = History.comebacks(History.parse(text), event.pkg, event.at)
+        val last = prefs.text("alert:${event.pkg}").toLongOrNull() ?: 0
+        if (times >= COMEBACK_LIMIT && event.at - last > 6 * HOUR) {
+            Alerts.comeback(context, event.pkg, times)
+            prefs.put("alert:${event.pkg}", event.at.toString())
+        }
     }
 
     /** "Fechar agora": sem esperar os tempos, mas com as mesmas proteções. -1 se falhar. */

@@ -12,11 +12,23 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        versionName = "0.8"
+        versionName = "0.9"
     }
     // Chave fixa no CI, para uma versão instalar por cima da outra
     System.getenv("FREIO_KEYSTORE")?.let {
         signingConfigs.getByName("debug").storeFile = file(it)
+    }
+    buildTypes {
+        // Versão otimizada: bem mais fluida que a de depuração
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            )
+            // Mesma chave das versões anteriores, para instalar por cima
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
     buildFeatures { compose = true }
     compileOptions {

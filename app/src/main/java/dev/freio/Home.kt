@@ -1,39 +1,38 @@
 package dev.freio
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import android.os.SystemClock
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -43,20 +42,51 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Calendar
+import kotlin.math.abs
 
-/** Sobrevive à ida e volta entre as telas. */
+private const val MY_LIST = "Minha lista"
+
+/** Vive enquanto o processo viver: reabrir o app mostra tudo na hora. */
 class HomeState {
     var apps by mutableStateOf<List<AppItem>?>(null)
     var snapshot by mutableStateOf<Snapshot?>(null)
     var tab by mutableStateOf("")
     var sort by mutableStateOf(Sort.NAME)
-    var repository: AppRepository? = null
+    val scroll = HashMap<String, LazyListState>()
+    private var repository: AppRepository? = null
+
+    suspend fun loadApps(context: Context) {
+        val source = repository
+            ?: AppRepository(context.applicationContext).also { repository = it }
+        apps = withContext(Dispatchers.IO) { source.load() }
+    }
+
+    /** Ignora diferenças de um segundo, para a tela não ser redesenhada à toa. */
+    suspend fun loadSnapshot(context: Context, ready: Boolean) {
+        val new = if (ready) ShizukuShell.snapshot(context) else null
+        val old = snapshot
+        snapshot = if (new == null || old == null) new else new.copy(
+            running = new.running.mapValues { (pkg, proc) ->
+                old.running[pkg]?.takeIf {
+                    it.count == proc.count && it.adj == proc.adj &&
+                        abs(it.startedAt - proc.startedAt) < 2_000 &&
+                        abs(it.rssKb - proc.rssKb) < 5_120
+                } ?: proc
+            }
+        )
+    }
 }
 
-private const val MY_LIST = "Minha lista"
+fun toast(context: Context, text: String) =
+    Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
-private fun toast(context: Context, text: String) =
-    Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+private fun startOfDay(): Long = Calendar.getInstance().apply {
+    set(Calendar.HOUR_OF_DAY, 0)
+    set(Calendar.MINUTE, 0)
+    set(Calendar.SECOND, 0)
+    set(Calendar.MILLISECOND, 0)
+}.timeInMillis
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -72,29 +102,50 @@ fun HomeScreen(
     val snackbar = remember { SnackbarHostState() }
     var list by remember(changes) { mutableStateOf(prefs.list) }
     var query by remember { mutableStateOf<String?>(null) }
-    var sorting by remember { mutableStateOf(false) }
     var legend by remember { mutableStateOf(false) }
-    var chosen by remember { mutableStateOf<AppItem?>(null) }
+    var sorting by remember { mutableStateOf(false) }
+    var chosen by remember { mutableStateOf<String?>(null) }
     var marked by remember { mutableStateOf(emptySet<String>()) }
     var battery by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
+    var refreshing by remember { mutableStateOf(false) }
     val sync = remember(changes) { prefs.set("sync") }
     val aggressive = remember(changes) { prefs.set("aggressive") }
+    val disabledHere = remember(changes, reload) { prefs.set("disabled") }
+    val showCore = remember(changes) { prefs.flag("showCore", true) }
+    val showAll = remember(changes) { prefs.flag("showAll", true) }
+    val showAndroid = remember(changes) { prefs.flag("showAndroid", true) }
+    val enabled = remember(changes) { prefs.flag("enabled", true) }
 
     // Só com a tela visível. A lista de apps é cara de montar, então é relida com menos frequência.
     LaunchedEffect(ready, reload, owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val repository = state.repository
-                ?: AppRepository(context.applicationContext).also { state.repository = it }
             var round = 0
             while (true) {
-                if (round % 5 == 0 || state.apps == null) {
-                    state.apps = withContext(Dispatchers.IO) { repository.load() }
+                if (round == 0) {
+                    // Primeiro o estado, que é rápido; depois a lista
+                    state.loadSnapshot(context, ready)
+                    state.loadApps(context)
+                } else {
+                    state.loadSnapshot(context, ready)
+                    if (round % 5 == 0) state.loadApps(context)
                 }
-                state.snapshot = if (ready) ShizukuShell.snapshot(context) else null
                 round++
                 delay(2_000)
             }
+        }
+    }
+
+    fun refresh() {
+        scope.launch {
+            refreshing = true
+            val start = SystemClock.elapsedRealtime()
+            // Faz o motor olhar agora, sem esperar o próximo ciclo
+            withContext(Dispatchers.IO) { Engine.tick(context.applicationContext) }
+            state.loadSnapshot(context, ready)
+            state.loadApps(context)
+            delay((500 - (SystemClock.elapsedRealtime() - start)).coerceAtLeast(0))
+            refreshing = false
         }
     }
 
@@ -105,25 +156,59 @@ fun HomeScreen(
         onChange()
     }
 
-    // Relógio da tela: os contadores andam sem esperar a próxima leitura
-    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    fun command(vararg cmd: String, done: suspend () -> Unit = {}) {
+        scope.launch {
+            val result = ShizukuShell.run(context, *cmd)
+            if (result == null) toast(context, "Sem conexão com o Shizuku")
+            else if (result.first != 0) toast(context, "Falhou: ${result.second.take(200)}")
+            else done()
+            reload++
+        }
+    }
+
+    fun enable(app: AppItem) {
+        val user = userId.toString()
+        val cmd = if (app.suspended) "unsuspend" else "enable"
+        command("pm", cmd, "--user", user, app.pkg) {
+            prefs.put("disabled", prefs.set("disabled") - app.pkg)
+            toast(context, "${app.label} reativado")
+        }
+    }
+
+    fun disable(app: AppItem) {
+        val user = userId.toString()
+        val suspend = prefs.flag("suspend", false)
+        command("pm", if (suspend) "suspend" else "disable-user", "--user", user, app.pkg) {
+            prefs.put("disabled", prefs.set("disabled") + app.pkg)
+            chosen = null
+            scope.launch {
+                val answer = snackbar.showSnackbar(
+                    "${app.label} desativado", "Desfazer", duration = SnackbarDuration.Long
+                )
+                if (answer == SnackbarResult.ActionPerformed) {
+                    enable(app.copy(enabled = suspend, suspended = suspend))
+                }
+            }
+        }
+    }
+
+    // Relógio da tela: só os textos com contador leem este valor
+    val clock = remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    val now = remember { { clock.longValue } }
     var status by remember { mutableStateOf(Engine.status) }
     LaunchedEffect(owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                now = SystemClock.elapsedRealtime()
+                clock.longValue = SystemClock.elapsedRealtime()
                 status = Engine.status
-                delay(1_000 - now % 1_000)
+                delay(1_000 - clock.longValue % 1_000)
             }
         }
     }
 
     BackHandler(marked.isNotEmpty() || query != null) { marked = emptySet(); query = null }
-
     BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
 
-    val showCore = prefs.flag("showCore", true)
-    val showAll = prefs.flag("showAll", true)
     val tabs = listOfNotNull(
         MY_LIST, "Usuário", "Sistema", "Núcleo".takeIf { showCore }, "Android".takeIf { showAll }
     )
@@ -134,6 +219,53 @@ fun HomeScreen(
         action()
     }
 
+    val q = query.orEmpty().trim()
+    val apps = state.apps
+    val snapshot = state.snapshot
+    val running = snapshot?.running.orEmpty()
+    val mine = state.tab == MY_LIST && q.isEmpty()
+    val tab = state.tab
+    val sort = state.sort
+
+    // Filtrar e ordenar centenas de apps só quando algo muda de fato
+    val visible = remember(apps, q, tab, sort, list, disabledHere, showAndroid,
+        if (sort == Sort.MEMORY) running else null
+    ) {
+        val kind = when (tab) {
+            "Usuário" -> Kind.USER
+            "Sistema" -> Kind.SYSTEM
+            "Núcleo" -> Kind.CORE
+            else -> Kind.OS
+        }
+        apps.orEmpty().filter {
+            (showAndroid || it.pkg != "android") && when {
+                // A busca procura em todas as abas
+                q.isNotEmpty() -> it.label.contains(q, true) || it.pkg.contains(q, true)
+                tab == MY_LIST -> it.pkg in list ||
+                    (it.disabled && (it.kind == Kind.USER || it.pkg in disabledHere))
+                else -> it.kind == kind
+            }
+        }.sortedWith(sort, running)
+    }
+    val grouped = remember(visible, snapshot, list) {
+        visible.groupBy { app ->
+            sectionOf(
+                disabled = app.disabled,
+                front = app.pkg in snapshot?.front.orEmpty(),
+                inList = app.pkg in list,
+                adj = snapshot?.running?.get(app.pkg)?.adj,
+                stopped = app.stopped
+            )
+        }
+    }
+    val closedToday = remember(snapshot) {
+        val start = startOfDay()
+        History.parse(prefs.text("events")).count { it.action == Action.STOP && it.at >= start }
+    }
+
+    val scrollKey = if (q.isEmpty()) tab else "busca"
+    val listState = state.scroll.getOrPut(scrollKey) { LazyListState() }
+
     ModalNavigationDrawer(
         drawerState = drawer,
         gesturesEnabled = drawer.isOpen,
@@ -141,7 +273,7 @@ fun HomeScreen(
             ModalDrawerSheet {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
                     Text(
-                        "exvent", Modifier.padding(16.dp),
+                        "Exvent", Modifier.padding(16.dp),
                         style = MaterialTheme.typography.headlineMedium
                     )
                     @Composable
@@ -150,19 +282,17 @@ fun HomeScreen(
                             label = { Text(text) }, selected = false, icon = icon,
                             onClick = { drawerItem(action) }
                         )
-                    item("Guia", { Icon(Icons.Filled.Info, null) }) { open(Page.GUIDE) }
+                    item("Histórico", { Icon(Icons.Filled.DateRange, null) }) { open(Page.LOG) }
                     item("Definições", { Icon(Icons.Filled.Settings, null) }) {
                         open(Page.SETTINGS)
                     }
+                    item("Guia", { Icon(Icons.Filled.Info, null) }) { open(Page.GUIDE) }
                     HorizontalDivider()
                     item("Bateria", { Icon(Icons.Filled.Favorite, null) }) {
                         battery = batteryText(context)
                     }
                     item("Executar comando", { Icon(Icons.Filled.PlayArrow, null) }) {
                         open(Page.COMMAND)
-                    }
-                    item("Registro de ações", { Icon(Icons.AutoMirrored.Filled.List, null) }) {
-                        open(Page.LOG)
                     }
                     item("Diagnóstico", { Icon(Icons.Filled.Check, null) }) {
                         open(Page.DIAGNOSTIC)
@@ -196,26 +326,28 @@ fun HomeScreen(
                                 Icon(Icons.Filled.Delete, "Remover da lista")
                             }
                         }
-                    ) else TopAppBar(
-                        title = {
-                            val q = query
-                            if (q == null) Text("exvent", fontWeight = FontWeight.Bold)
-                            else TextField(
-                                value = q, onValueChange = { query = it },
-                                placeholder = { Text("Buscar app") }, singleLine = true
-                            )
+                    ) else if (query != null) TopAppBar(
+                        title = { SearchField(query.orEmpty()) { query = it } },
+                        navigationIcon = {
+                            IconButton(onClick = { query = null }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Fechar busca")
+                            }
                         },
+                        actions = {
+                            if (q.isNotEmpty()) IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Filled.Close, "Limpar")
+                            }
+                        }
+                    ) else TopAppBar(
+                        title = { Text("Exvent", fontWeight = FontWeight.Bold) },
                         navigationIcon = {
                             IconButton(onClick = { scope.launch { drawer.open() } }) {
                                 Icon(Icons.Filled.Menu, "Menu")
                             }
                         },
                         actions = {
-                            IconButton(onClick = { query = if (query == null) "" else null }) {
-                                Icon(
-                                    if (query == null) Icons.Filled.Search else Icons.Filled.Close,
-                                    "Buscar"
-                                )
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Filled.Search, "Buscar")
                             }
                             IconButton(onClick = { sorting = true }) {
                                 Icon(painterResource(R.drawable.ic_sort), "Ordenar")
@@ -225,10 +357,13 @@ fun HomeScreen(
                             }
                         }
                     )
-                    PrimaryScrollableTabRow(edgePadding = 12.dp, selectedTabIndex = tabs.indexOf(state.tab).coerceAtLeast(0)) {
+                    if (query == null) PrimaryScrollableTabRow(
+                        edgePadding = 12.dp,
+                        selectedTabIndex = tabs.indexOf(tab).coerceAtLeast(0)
+                    ) {
                         tabs.forEach { name ->
                             Tab(
-                                state.tab == name, onClick = { state.tab = name },
+                                tab == name, onClick = { state.tab = name },
                                 text = { Text(name, maxLines = 1) }
                             )
                         }
@@ -237,170 +372,156 @@ fun HomeScreen(
             },
             snackbarHost = { SnackbarHost(snackbar) },
             floatingActionButton = {
-                if (ready && list.isNotEmpty()) ExtendedFloatingActionButton(onClick = {
-                    scope.launch {
-                        val n = ShizukuShell.brake(context)
-                        reload++
-                        snackbar.showSnackbar(
-                            if (n == null) "Sem conexão com o Shizuku" else "Feito em $n app(s)"
-                        )
+                if (ready && list.isNotEmpty() && query == null) {
+                    val expanded by remember(listState) {
+                        derivedStateOf { listState.firstVisibleItemIndex == 0 }
                     }
-                }, icon = { Icon(painterResource(R.drawable.ic_bolt), null) },
-                    text = { Text("Fechar agora") })
+                    ExtendedFloatingActionButton(
+                        expanded = expanded,
+                        onClick = {
+                            scope.launch {
+                                val n = ShizukuShell.brake(context)
+                                reload++
+                                snackbar.showSnackbar(
+                                    when (n) {
+                                        null -> "Sem conexão com o Shizuku"
+                                        0 -> "Nada para fechar agora"
+                                        else -> "Feito em $n app(s)"
+                                    }
+                                )
+                            }
+                        },
+                        icon = { Icon(painterResource(R.drawable.ic_bolt), "Fechar agora") },
+                        text = { Text("Fechar agora") }
+                    )
+                }
             }
         ) { padding ->
-            val q = query.orEmpty()
-            val snapshot = state.snapshot
-            val running = snapshot?.running.orEmpty()
-            val showAndroid = prefs.flag("showAndroid", true)
-            val kind = when (state.tab) {
-                "Usuário" -> Kind.USER
-                "Sistema" -> Kind.SYSTEM
-                "Núcleo" -> Kind.CORE
-                else -> Kind.OS
-            }
-            val mine = state.tab == MY_LIST
-            val visible = state.apps.orEmpty()
-                .filter {
-                    (if (mine) it.pkg in list else it.kind == kind) &&
-                        (showAndroid || it.pkg != "android") &&
-                        (it.label.contains(q, true) || it.pkg.contains(q, true))
-                }
-                .sortedWith(state.sort, running)
-
-            val grouped = visible.groupBy { app ->
-                sectionOf(
-                    disabled = !app.enabled || app.suspended,
-                    front = app.pkg in snapshot?.front.orEmpty(),
-                    inList = app.pkg in list,
-                    adj = running[app.pkg]?.adj,
-                    stopped = app.stopped
-                )
-            }
-
-            LazyColumn(
-                Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(bottom = 96.dp)
+            PullToRefreshBox(
+                isRefreshing = refreshing, onRefresh = ::refresh,
+                modifier = Modifier.fillMaxSize().padding(padding)
             ) {
-                if (!ready) item {
-                    Card(
-                        Modifier.fillMaxWidth().padding(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer
-                        )
+                key(scrollKey) {
+                    LazyColumn(
+                        Modifier.fillMaxSize(), state = listState,
+                        contentPadding = PaddingValues(bottom = 96.dp)
                     ) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text("Shizuku não está pronto")
-                            TextButton(onClick = askPermission) { Text("Conectar") }
-                        }
-                    }
-                }
-                if (ready && !prefs.flag("enabled", true)) item {
-                    Text("exvent desativado nas definições", Modifier.padding(16.dp))
-                }
-                if (state.apps == null) item {
-                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
-                } else if (mine && visible.isEmpty()) item {
-                    Text(
-                        if (q.isNotEmpty()) "Nada na lista com esse nome."
-                        else "Sua lista está vazia. Vá na aba Usuário, toque num app e " +
-                            "escolha Adicionar à lista.",
-                        Modifier.padding(24.dp)
-                    )
-                } else if (ready && snapshot != null) item(key = "resumo") {
-                    if (mine) {
-                        val next = visible.mapNotNull { app ->
-                            status[app.pkg]?.at?.let { app.label to it }
-                        }.minByOrNull { it.second }
-                        ListSummary(
-                            total = visible.size,
-                            closed = visible.count { it.pkg !in running },
-                            next = next?.let { (label, at) ->
-                                "Próxima ação: $label em ${duration((at - now).coerceAtLeast(0))}"
-                            }
-                        )
-                    } else Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Stat("Abertos", visible.count { it.pkg in running }, Modifier.weight(1f))
-                        Stat("Fechados", visible.count { it.pkg !in running }, Modifier.weight(1f))
-                        Stat("Na lista", visible.count { it.pkg in list }, Modifier.weight(1f))
-                    }
-                }
-                Section.entries.forEach { section ->
-                    val apps = grouped[section].orEmpty()
-                    if (apps.isEmpty()) return@forEach
-                    item(key = section.name) {
-                        Column(Modifier.padding(start = 28.dp, end = 28.dp, top = 20.dp, bottom = 8.dp)) {
-                            Text(
-                                "${section.title} · ${apps.size}",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                section.hint,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    itemsIndexed(apps, key = { _, app -> app.pkg }) { index, app ->
-                        // Grupo com cantos grandes nas pontas, como nos ajustes do Android
-                        val top = if (index == 0) 24.dp else 4.dp
-                        val bottom = if (index == apps.lastIndex) 24.dp else 4.dp
-                        AppRow(
-                            app, running[app.pkg], snapshot, status[app.pkg], now,
-                            inList = app.pkg in list, sync = app.pkg in sync,
-                            aggressive = app.pkg in aggressive, marked = app.pkg in marked,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 1.dp)
-                                .clip(RoundedCornerShape(top, top, bottom, bottom))
-                                .combinedClickable(
-                                    onClick = {
-                                        if (marked.isEmpty()) chosen = app
-                                        else if (!app.locked) marked =
-                                            if (app.pkg in marked) marked - app.pkg
-                                            else marked + app.pkg
-                                    },
-                                    onLongClick = { if (!app.locked) marked = marked + app.pkg }
+                        if (!ready) item {
+                            Card(
+                                Modifier.fillMaxWidth().padding(16.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer
                                 )
-                        )
+                            ) {
+                                Column(Modifier.padding(16.dp)) {
+                                    Text("Shizuku não está pronto")
+                                    TextButton(onClick = askPermission) { Text("Conectar") }
+                                }
+                            }
+                        }
+                        if (ready && !enabled) item {
+                            Text("Exvent desativado nas definições", Modifier.padding(16.dp))
+                        }
+                        if (apps == null) item {
+                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
+                        } else if (visible.isEmpty()) item {
+                            Text(
+                                if (q.isNotEmpty()) "Nenhum app com esse nome."
+                                else if (mine) "Sua lista está vazia. Vá na aba Usuário, toque " +
+                                    "num app e ligue \"Fechar automaticamente\"."
+                                else "Nada aqui.",
+                                Modifier.padding(24.dp)
+                            )
+                        } else if (ready && q.isEmpty()) item(key = "resumo") {
+                            if (mine) {
+                                val listed = visible.filter { it.pkg in list }
+                                ListSummary(
+                                    total = listed.size,
+                                    closed = listed.count { it.pkg !in running },
+                                    closedToday = closedToday,
+                                    next = listed.mapNotNull { app ->
+                                        status[app.pkg]?.at?.let { app.label to it }
+                                    }.minByOrNull { it.second },
+                                    now = now, onClick = { open(Page.LOG) }
+                                )
+                            } else Row(
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val alive = visible.count { it.pkg in running }
+                                Stat("Abertos", alive, Modifier.weight(1f))
+                                Stat("Fechados", visible.size - alive, Modifier.weight(1f))
+                                Stat(
+                                    "Na lista", visible.count { it.pkg in list },
+                                    Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        Section.entries.forEach { section ->
+                            val rows = grouped[section].orEmpty()
+                            if (rows.isEmpty()) return@forEach
+                            item(key = section.name, contentType = "titulo") {
+                                SectionHeader(section, rows.size)
+                            }
+                            itemsIndexed(
+                                rows, key = { _, app -> app.pkg }, contentType = { _, _ -> "app" }
+                            ) { index, app ->
+                                // Grupo com cantos grandes nas pontas, como nos ajustes do Android
+                                val top = if (index == 0) 24.dp else 4.dp
+                                val bottom = if (index == rows.lastIndex) 24.dp else 4.dp
+                                AppRow(
+                                    app, running[app.pkg], status[app.pkg], now,
+                                    inList = app.pkg in list, sync = app.pkg in sync,
+                                    aggressive = app.pkg in aggressive,
+                                    playing = app.pkg in snapshot?.playing.orEmpty(),
+                                    whitelisted = app.pkg in snapshot?.whitelist.orEmpty(),
+                                    showListBadge = !mine, marked = app.pkg in marked,
+                                    modifier = Modifier
+                                        .padding(horizontal = 12.dp, vertical = 1.dp)
+                                        .clip(RoundedCornerShape(top, top, bottom, bottom))
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (marked.isEmpty()) chosen = app.pkg
+                                                else if (!app.locked) marked =
+                                                    if (app.pkg in marked) marked - app.pkg
+                                                    else marked + app.pkg
+                                            },
+                                            onLongClick = {
+                                                if (!app.locked) marked = marked + app.pkg
+                                            }
+                                        )
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    if (legend) AlertDialog(
-        onDismissRequest = { legend = false },
-        title = { Text("O que significa") },
-        confirmButton = { TextButton(onClick = { legend = false }) { Text("Entendi") } },
-        text = {
-            Column(
-                Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                @Composable
-                fun line(icon: Int, text: String) = Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(painterResource(icon), null, Modifier.size(20.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text(text)
+    apps?.firstOrNull { it.pkg == chosen }?.let { app ->
+        AppSheet(
+            app, running[app.pkg], status[app.pkg], now,
+            inList = app.pkg in list, sync = app.pkg in sync,
+            aggressive = app.pkg in aggressive,
+            whitelisted = app.pkg in snapshot?.whitelist.orEmpty(),
+            dismiss = { chosen = null },
+            setList = { setList(listOf(app.pkg), it) },
+            toggle = { key, on ->
+                prefs.put(key, if (on) prefs.set(key) + app.pkg else prefs.set(key) - app.pkg)
+                onChange()
+            },
+            close = {
+                command("am", "force-stop", "--user", userId.toString(), app.pkg) {
+                    toast(context, "${app.label} fechado")
                 }
-                Text("O exvent só fecha apps que estão na sua lista.")
-                line(R.drawable.ic_block, "Está na sua lista")
-                line(R.drawable.ic_cloud, "Pode sincronizar: não fecha se tiver notificação")
-                line(R.drawable.ic_bolt, "Agressivo: fecha mesmo com notificação fixa")
-                line(R.drawable.ic_music, "Tocando mídia: fica aberto")
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Favorite, null, Modifier.size(20.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text("Sem otimização de bateria: ignora o standby, mas ainda pode ser fechado")
-                }
-                Text("Standby: o Android limita o app, mas ele continua na memória.")
-                Text("Fechar: parada forçada, o mesmo que \"Forçar parada\" nos ajustes.")
-            }
-        }
-    )
+            },
+            setDisabled = { if (it) disable(app) else enable(app) }
+        )
+    }
+
+    if (legend) LegendDialog { legend = false }
 
     if (sorting) AlertDialog(
         onDismissRequest = { sorting = false },
@@ -439,19 +560,47 @@ fun HomeScreen(
             }
         )
     }
-
-    chosen?.let { app ->
-        AppDialog(
-            app, state.snapshot, status[app.pkg], now, inList = app.pkg in list, changes = changes,
-            dismiss = { chosen = null }, setList = { setList(listOf(app.pkg), it) },
-            onChange = { onChange(); reload++ }
-        )
-    }
 }
 
 @Composable
-private fun ListSummary(total: Int, closed: Int, next: String?) = Card(
-    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+private fun SearchField(value: String, onValue: (String) -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    TextField(
+        value = value, onValueChange = onValue, singleLine = true,
+        placeholder = { Text("Buscar em todos os apps") },
+        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = Color.Transparent,
+            unfocusedContainerColor = Color.Transparent,
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent
+        )
+    )
+}
+
+@Composable
+private fun SectionHeader(section: Section, count: Int) =
+    Column(Modifier.padding(start = 28.dp, end = 28.dp, top = 20.dp, bottom = 8.dp)) {
+        Text(
+            "${section.title} · $count",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            section.hint,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+@Composable
+private fun ListSummary(
+    total: Int, closed: Int, closedToday: Int, next: Pair<String, Long>?,
+    now: () -> Long, onClick: () -> Unit
+) = Card(
+    onClick = onClick,
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
     shape = RoundedCornerShape(28.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
 ) {
@@ -462,8 +611,15 @@ private fun ListSummary(total: Int, closed: Int, next: String?) = Card(
             modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
         )
         Text(
-            next ?: if (closed == total) "Tudo quieto por aqui" else "Sem contagem no momento",
+            if (next != null) {
+                "Próxima ação: ${next.first} em " +
+                    duration((next.second - now()).coerceAtLeast(0))
+            } else if (closed == total) "Tudo quieto por aqui" else "Sem contagem no momento",
             style = MaterialTheme.typography.bodyMedium
+        )
+        Text(
+            "Hoje: $closedToday fechamento(s) · toque para ver o histórico",
+            Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall
         )
     }
 }
@@ -481,29 +637,13 @@ private fun Stat(label: String, value: Int, modifier: Modifier) = Card(
 
 @Composable
 private fun AppRow(
-    app: AppItem, proc: Proc?, snapshot: Snapshot?, status: Status?, now: Long,
-    inList: Boolean, sync: Boolean,
-    aggressive: Boolean, marked: Boolean, modifier: Modifier
+    app: AppItem, proc: Proc?, status: Status?, now: () -> Long,
+    inList: Boolean, sync: Boolean, aggressive: Boolean, playing: Boolean,
+    whitelisted: Boolean, showListBadge: Boolean, marked: Boolean, modifier: Modifier
 ) {
-    val context = LocalContext.current
-    val description = when {
-        proc != null -> {
-            val type = when {
-                proc.adj >= 900 -> " em cache"
-                app.pkg in snapshot?.services.orEmpty() -> " de serviço"
-                else -> ""
-            }
-            val word = if (proc.count == 1) "processo" else "processos"
-            "${proc.count} $word$type · ${duration((now - proc.startedAt).coerceAtLeast(0))}"
-        }
-        app.lastUsed == 0L -> "(sem registro de uso)"
-        else -> "(último: ${date(app.lastUsed)}, total: ${duration(app.totalUsed)})"
-    }
-
     @Composable
     fun badge(icon: Int, meaning: String) = Icon(
-        painterResource(icon), meaning,
-        Modifier.size(20.dp).clickable { toast(context, meaning) },
+        painterResource(icon), meaning, Modifier.size(18.dp),
         tint = MaterialTheme.colorScheme.onSurfaceVariant
     )
 
@@ -513,188 +653,91 @@ private fun AppRow(
             containerColor = if (marked) MaterialTheme.colorScheme.secondaryContainer
             else MaterialTheme.colorScheme.surfaceContainer
         ),
-        leadingContent = { Image(BitmapPainter(app.icon), null, Modifier.size(44.dp)) },
+        leadingContent = { AppIcon(app.pkg, 44.dp) },
         headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Column {
-                Text(description, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (inList && status != null) {
-                    val left = status.at?.let { " " + duration((it - now).coerceAtLeast(0)) }.orEmpty()
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = when {
-                            status.at != null -> MaterialTheme.colorScheme.tertiaryContainer
-                            status.text.startsWith("Mantido") ->
-                                MaterialTheme.colorScheme.secondaryContainer
-                            else -> MaterialTheme.colorScheme.surfaceContainerHighest
-                        },
-                        modifier = Modifier.padding(top = 4.dp)
-                    ) {
-                        Text(
-                            status.text + left, Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                }
+                Text(
+                    when {
+                        proc != null -> {
+                            val open = since((now() - proc.startedAt).coerceAtLeast(0))
+                            "${memory(proc.rssKb)} · aberto $open"
+                        }
+                        app.disabled -> "Desativado"
+                        app.lastUsed == 0L -> "Sem registro de uso"
+                        else -> "Usado em ${date(app.lastUsed)}"
+                    },
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                // O selo só aparece quando diz algo que a seção ainda não disse
+                if (inList && !app.disabled && status != null &&
+                    status.text != "Fechado" && status.text != "Em uso"
+                ) StatusChip(status, now)
             }
         },
         trailingContent = {
-            Column(horizontalAlignment = Alignment.End) {
-                if (proc != null && app.lastUsed > 0 && app.pkg !in snapshot?.front.orEmpty()) {
-                    // Há quanto tempo saiu do app; "now" força a atualização a cada segundo
-                    val away = System.currentTimeMillis() - app.lastUsed + now * 0
-                    Text(duration(away.coerceAtLeast(0)), style = MaterialTheme.typography.labelMedium)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (app.pkg in snapshot?.playing.orEmpty()) {
-                        badge(R.drawable.ic_music, "Tocando mídia")
-                    }
-                    if (sync) badge(R.drawable.ic_cloud, "Sincronização permitida")
-                    if (aggressive) badge(R.drawable.ic_bolt, "Modo agressivo")
-                    if (app.pkg in snapshot?.whitelist.orEmpty()) Icon(
-                        Icons.Filled.Favorite, "Sem otimização de bateria",
-                        Modifier.size(20.dp).clickable {
-                            toast(context, "Sem otimização de bateria: ignora o standby, mas pode ser fechado")
-                        }
-                    )
-                    if (inList) badge(R.drawable.ic_block, "Na lista")
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (playing) badge(R.drawable.ic_music, "Tocando mídia")
+                if (sync) badge(R.drawable.ic_cloud, "Sincronização permitida")
+                if (aggressive) badge(R.drawable.ic_bolt, "Modo agressivo")
+                if (whitelisted) Icon(
+                    Icons.Filled.Favorite, "Sem otimização de bateria", Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (inList && showListBadge) badge(R.drawable.ic_block, "Na lista")
             }
         }
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AppDialog(
-    app: AppItem, snapshot: Snapshot?, status: Status?, now: Long, inList: Boolean, changes: Int,
-    dismiss: () -> Unit, setList: (Boolean) -> Unit, onChange: () -> Unit
+private fun StatusChip(status: Status, now: () -> Long) = Surface(
+    shape = RoundedCornerShape(8.dp),
+    color = when {
+        status.at != null -> MaterialTheme.colorScheme.tertiaryContainer
+        status.text.startsWith("Mantido") -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerHighest
+    },
+    modifier = Modifier.padding(top = 4.dp)
 ) {
-    val context = LocalContext.current
-    val prefs = remember { Prefs(context) }
-    val scope = rememberCoroutineScope()
-    val sync = remember(changes) { app.pkg in prefs.set("sync") }
-    val aggressive = remember(changes) { app.pkg in prefs.set("aggressive") }
-    val disabled = !app.enabled || app.suspended
-    var confirm by remember { mutableStateOf(false) }
-
-    fun toggle(key: String, on: Boolean) {
-        prefs.put(key, if (on) prefs.set(key) + app.pkg else prefs.set(key) - app.pkg)
-        onChange()
-    }
-
-    // O diálogo só fecha depois do comando, para a corrotina não ser cancelada
-    fun command(vararg cmd: String, then: () -> Unit = {}) {
-        scope.launch {
-            val result = ShizukuShell.run(context, *cmd)
-            if (result == null) toast(context, "Sem conexão com o Shizuku")
-            else if (result.first != 0) toast(context, "Falhou: ${result.second.take(200)}")
-            else then()
-            onChange()
-            dismiss()
-        }
-    }
-
-    val user = userId.toString()
-    fun toggleDisabled() {
-        when {
-            app.suspended -> command("pm", "unsuspend", "--user", user, app.pkg)
-            !app.enabled -> command("pm", "enable", "--user", user, app.pkg)
-            prefs.flag("suspend", false) -> command("pm", "suspend", "--user", user, app.pkg)
-            else -> command("pm", "disable-user", "--user", user, app.pkg)
-        }
-    }
-
-    ModalBottomSheet(onDismissRequest = dismiss) {
-            Column(
-                Modifier.verticalScroll(rememberScrollState())
-                    .padding(start = 24.dp, end = 24.dp, bottom = 24.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Image(BitmapPainter(app.icon), null, Modifier.size(48.dp))
-                    Spacer(Modifier.width(16.dp))
-                    Text(app.label, style = MaterialTheme.typography.headlineSmall)
-                }
-                @Composable
-                fun option(text: String, action: () -> Unit) = Text(
-                    text, Modifier.fillMaxWidth().clickable(onClick = action)
-                        .padding(vertical = 12.dp)
-                )
-                Text("API ${app.api} · ${app.pkg}", style = MaterialTheme.typography.bodySmall)
-                if (inList && status != null) Text(
-                    status.text + status.at?.let { " " + duration((it - now).coerceAtLeast(0)) }.orEmpty(),
-                    Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                if (app.pkg in snapshot?.whitelist.orEmpty()) Text(
-                    "Sem otimização de bateria: o standby não vale para ele, a parada forçada vale.",
-                    Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall
-                )
-                option("Copiar nome do pacote") {
-                    context.getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText("pacote", app.pkg))
-                    dismiss()
-                }
-                option("Informação do app") {
-                    context.startActivity(
-                        Intent(
-                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.parse("package:${app.pkg}")
-                        )
-                    )
-                    dismiss()
-                }
-                val launch = context.packageManager.getLaunchIntentForPackage(app.pkg)
-                if (launch != null && !disabled) option("Lançar") {
-                    context.startActivity(launch)
-                    dismiss()
-                }
-                if (!app.locked) {
-                    option(if (inList) "Remover da lista" else "Adicionar à lista") {
-                        setList(!inList)
-                        dismiss()
-                    }
-                    if (inList) {
-                        option(if (sync) "Não deixar mais sincronizar" else "Deixar sincronizar (não fecha com notificação)") {
-                            toggle("sync", !sync)
-                            dismiss()
-                        }
-                        option(if (aggressive) "Desligar modo agressivo" else "Modo agressivo (fecha mesmo com notificação)") {
-                            toggle("aggressive", !aggressive)
-                            dismiss()
-                        }
-                    }
-                    option("Forçar parada agora") {
-                        command("am", "force-stop", "--user", user, app.pkg)
-                    }
-                    option(if (disabled) "Ativar" else "Desativar") {
-                        if (!disabled && app.kind != Kind.USER) confirm = true else toggleDisabled()
-                    }
-                } else {
-                    if (disabled) option("Ativar") { toggleDisabled() }
-                    if (inList) option("Remover da lista") {
-                        setList(false)
-                        dismiss()
-                    }
-                    Text(
-                        if (app.kind == Kind.OS) "(Processo do Android)" else "(App protegido)",
-                        Modifier.padding(vertical = 12.dp)
-                    )
-                }
-                if (app.pkg in snapshot?.services.orEmpty()) Text("(Serviço em primeiro plano)")
-            }
-    }
-
-    if (confirm) AlertDialog(
-        onDismissRequest = { confirm = false },
-        title = { Text("Desativar app do sistema?") },
-        text = { Text("Isso pode quebrar funções do celular. Você pode reativar na seção Desativados.") },
-        confirmButton = {
-            TextButton(onClick = { confirm = false; toggleDisabled() }) { Text("Desativar") }
-        },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } }
+    Text(
+        status.text + status.at?.let { " " + duration((it - now()).coerceAtLeast(0)) }.orEmpty(),
+        Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        style = MaterialTheme.typography.labelMedium
     )
 }
+
+@Composable
+private fun LegendDialog(dismiss: () -> Unit) = AlertDialog(
+    onDismissRequest = dismiss,
+    title = { Text("O que significa") },
+    confirmButton = { TextButton(onClick = dismiss) { Text("Entendi") } },
+    text = {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            @Composable
+            fun line(icon: Int, text: String) = Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(icon), null, Modifier.size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                Text(text)
+            }
+            Text("O Exvent só fecha apps que estão na sua lista.")
+            line(R.drawable.ic_block, "Está na sua lista")
+            line(R.drawable.ic_cloud, "Pode sincronizar: não fecha se tiver notificação")
+            line(R.drawable.ic_bolt, "Agressivo: fecha mesmo com notificação fixa")
+            line(R.drawable.ic_music, "Tocando mídia: fica aberto")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Favorite, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                Text("Sem otimização de bateria: ignora o standby, mas ainda pode ser fechado")
+            }
+            Text("Standby: o Android limita o app, mas ele continua na memória.")
+            Text("Fechar: parada forçada, o mesmo que \"Forçar parada\" nos ajustes.")
+        }
+    }
+)
 
 private fun batteryText(context: Context): String {
     val prediction = if (Build.VERSION.SDK_INT >= 31) {

@@ -149,4 +149,30 @@ class RulesTest {
         """.trimIndent()
         assertEquals(setOf("com.app"), Parse.activities(dump)!!.second)
     }
+
+    @Test fun finishedActivitiesDoNotCount() {
+        val dump = """
+            * Task{1 #2 mode=freeform visible=true}
+              mLastPausedActivity: ActivityRecord{1 u0 com.picker/.Pick t-1 f}}
+              * Hist #0: ActivityRecord{2 u0 com.app/.Main t2}
+        """.trimIndent()
+        assertEquals(setOf("com.app") to setOf("com.app"), Parse.activities(dump))
+    }
+
+    @Test fun history() {
+        var text = ""
+        repeat(COMEBACK_LIMIT) {
+            text = History.add(text, Event(1_000L + it, "a", Action.STOP, true))
+        }
+        text = History.add(text, Event(2_000, "a", Action.STOP, false))
+        text = History.add(text, Event(3_000, "a", Action.STANDBY, true))
+        val events = History.parse(text)
+        assertEquals(3_000L, events.first().at)
+        assertEquals(COMEBACK_LIMIT, History.comebacks(events, "a", 4_000))
+        assertEquals(0, History.comebacks(events, "a", 2 * HOUR))
+        assertEquals(listOf(AppStats("a", 5, 4, 2_000)), History.stats(events, 0))
+        // O que tem mais de uma semana sai do histórico
+        val later = History.add(text, Event(8 * 24 * HOUR, "b", Action.STOP, false))
+        assertEquals(1, History.parse(later).size)
+    }
 }

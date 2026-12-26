@@ -26,14 +26,21 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.14.3
-      - run: gradle testDebugUnitTest assembleDebug
+      - run: gradle testDebugUnitTest assembleRelease
+      - name: Conferir se a otimização não removeu o que é usado por reflexão
+        run: |
+          dir=$(mktemp -d)
+          unzip -q app/build/outputs/apk/release/app-release.apk 'classes*.dex' -d "$dir"
+          dump="$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/dexdump"
+          "$dump" "$dir"/classes*.dex > "$dir/dump.txt"
+          grep -q "name          : 'newProcess'" "$dir/dump.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: exvent-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Exvent-apk
+          path: app/build/outputs/apk/release/app-release.apk
       - name: Publicar APK em Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk exvent.apk
-          gh release create "v0.8-${{ github.run_number }}" exvent.apk --title "exvent 0.8 (${{ github.run_number }})" --notes "APK de teste"
+          cp app/build/outputs/apk/release/app-release.apk Exvent.apk
+          gh release create "v0.9-${{ github.run_number }}" Exvent.apk --title "Exvent 0.9 (${{ github.run_number }})" --notes "APK de teste"

@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PageScaffold(title: String, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun PageScaffold(title: String, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(title) },
@@ -38,7 +38,7 @@ private fun PageScaffold(title: String, back: () -> Unit, content: @Composable C
 }
 
 @Composable
-private fun Header(text: String) = Text(
+fun Header(text: String) = Text(
     text, Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp),
     color = MaterialTheme.colorScheme.primary
 )
@@ -107,7 +107,7 @@ fun SettingsScreen(ready: Boolean, onChange: () -> Unit, back: () -> Unit) {
 
     PageScaffold("Definições", back) {
         Header("Lista")
-        switch("enabled", "Ativar exvent", "Age apenas nos apps da lista", true)
+        switch("enabled", "Ativar Exvent", "Age apenas nos apps da lista", true)
         choice(
             "method", "O que fazer com os apps da lista",
             listOf(
@@ -121,6 +121,16 @@ fun SettingsScreen(ready: Boolean, onChange: () -> Unit, back: () -> Unit) {
         switch(
             "noActivity", "Parar apps sem tela",
             "Força a parada de apps que acordaram sozinhos, sem serem abertos", true
+        )
+
+        Header("Avisos")
+        switch(
+            "alertShizuku", "Avisar se o Shizuku parar",
+            "Sem ele o Exvent não fecha nada", true
+        )
+        switch(
+            "alertComeback", "Avisar quando um app insiste em voltar",
+            "Depois de $COMEBACK_LIMIT vezes em uma hora sem você abrir", true
         )
 
         Header("Recursos avançados")
@@ -156,7 +166,7 @@ private fun status(context: Context, ready: Boolean): String {
     val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
     val shizuku = if (!ready) "desconectado" else
         "conectado (" + (if (rikka.shizuku.Shizuku.getUid() == 0) "root" else "shell") + ")"
-    return "exvent $version\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
+    return "Exvent $version\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
         "Shizuku: $shizuku\nSuspender apps: " + if (Build.VERSION.SDK_INT >= 28) "suportado" else "não"
 }
 
@@ -205,19 +215,6 @@ fun CommandScreen(back: () -> Unit) {
 }
 
 @Composable
-fun LogScreen(back: () -> Unit) {
-    val context = LocalContext.current
-    var text by remember { mutableStateOf("Carregando…") }
-    LaunchedEffect(Unit) {
-        text = ShizukuShell.log(context)?.ifEmpty { "Nenhuma ação ainda." }
-            ?: "Sem conexão com o Shizuku"
-    }
-    PageScaffold("Registro de ações", back) {
-        SelectionContainer { Text(text, Modifier.padding(16.dp)) }
-    }
-}
-
-@Composable
 fun DiagnosticScreen(back: () -> Unit) {
     val context = LocalContext.current
     var report by remember { mutableStateOf<String?>(null) }
@@ -248,15 +245,15 @@ fun GuideScreen(back: () -> Unit) {
     PageScaffold("Guia", back) {
         Text(
             """
-            Toque em um app para ver as ações. Segure para marcar vários.
+            Toque em um app para ver as ações. Segure para marcar vários. Puxe a lista para baixo para atualizar.
 
-            O exvent só fecha apps da sua lista. Depois que você sai de um deles, ele espera o primeiro tempo, põe em standby, espera o segundo tempo e fecha. Tirar o app dos recentes fecha direto.
+            O Exvent só fecha apps da sua lista. Depois que você sai de um deles, ele espera o primeiro tempo, põe em standby, espera o segundo tempo e fecha. Tirar o app dos recentes fecha direto.
 
             Ficam abertos: o app na tela, o que está tocando mídia e o que tem serviço com notificação fixa (a não ser no modo agressivo).
 
             Sem otimização de bateria não impede o fechamento, só o standby.
 
-            O motor roda enquanto a notificação exvent ativo existir. No Xiaomi, ative o início automático e deixe a bateria sem restrições. Depois de reiniciar o celular, inicie o Shizuku e abra o exvent.
+            O motor roda enquanto a notificação Exvent ativo existir. No Xiaomi, ative o início automático e deixe a bateria sem restrições. Depois de reiniciar o celular, inicie o Shizuku.
             """.trimIndent(),
             Modifier.padding(16.dp)
         )
