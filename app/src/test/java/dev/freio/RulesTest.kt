@@ -131,14 +131,13 @@ class RulesTest {
     }
 
     @Test fun sections() {
-        assertEquals(Section.LIST_OPEN, sectionOf(false, false, true, 905, false))
-        assertEquals(Section.LIST_CLOSED, sectionOf(false, false, true, null, true))
-        assertEquals(Section.STOPPED, sectionOf(false, false, false, null, true))
-        assertEquals(Section.CLOSED, sectionOf(false, false, false, null, false))
-        assertEquals(Section.ALWAYS, sectionOf(false, false, false, -800, false))
-        assertEquals(Section.CACHED, sectionOf(false, false, false, 900, false))
-        assertEquals(Section.IN_USE, sectionOf(false, true, true, 0, false))
-        assertEquals(Section.DISABLED, sectionOf(true, false, true, null, false))
+        assertEquals(Section.LIST_OPEN, sectionOf(false, false, true, 905))
+        assertEquals(Section.LIST_CLOSED, sectionOf(false, false, true, null))
+        assertEquals(Section.CLOSED, sectionOf(false, false, false, null))
+        assertEquals(Section.ALWAYS, sectionOf(false, false, false, -800))
+        assertEquals(Section.RUNNING, sectionOf(false, false, false, 900))
+        assertEquals(Section.IN_USE, sectionOf(false, true, true, 0))
+        assertEquals(Section.DISABLED, sectionOf(true, false, true, null))
     }
 
     @Test fun orientationHistoryIsNotAnActivity() {

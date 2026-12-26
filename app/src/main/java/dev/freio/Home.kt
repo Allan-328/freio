@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Calendar
 import kotlin.math.abs
 
@@ -163,17 +165,23 @@ fun HomeScreen(
         }
     }
 
+    val pull = rememberPullToRefreshState()
+
     fun refresh() {
+        if (refreshing) return
+        refreshing = true
         scope.launch {
-            refreshing = true
-            val start = SystemClock.elapsedRealtime()
-            // Faz o motor olhar agora, sem esperar o próximo ciclo
-            withContext(Dispatchers.IO) { Engine.tick(context.applicationContext) }
-            state.loadSnapshot(context, ready)
-            state.loadApps(context)
-            state.loadStandby(context)
-            delay((500 - (SystemClock.elapsedRealtime() - start)).coerceAtLeast(0))
-            refreshing = false
+            try {
+                // O que demora continua por trás, sem segurar o círculo na tela
+                scope.launch(Dispatchers.IO) { Engine.tick(context.applicationContext) }
+                scope.launch { state.loadStandby(context) }
+                scope.launch { state.loadApps(context) }
+                withTimeoutOrNull(3_000) { state.loadSnapshot(context, ready) }
+                delay(600)
+            } finally {
+                refreshing = false
+            }
+            pull.animateToHidden()
         }
     }
 
@@ -304,8 +312,7 @@ fun HomeScreen(
                     disabled = app.disabled,
                     front = app.pkg in snapshot?.front.orEmpty(),
                     inList = app.pkg in list,
-                    adj = snapshot?.running?.get(app.pkg)?.adj,
-                    stopped = app.stopped
+                    adj = snapshot?.running?.get(app.pkg)?.adj
                 )
             }
         }
@@ -544,7 +551,7 @@ fun HomeScreen(
             }
         ) { padding ->
             PullToRefreshBox(
-                isRefreshing = refreshing, onRefresh = ::refresh,
+                isRefreshing = refreshing, onRefresh = ::refresh, state = pull,
                 modifier = Modifier.fillMaxSize().padding(padding)
             ) {
                 if (query != null) AppList(null, true)
@@ -702,18 +709,22 @@ private fun AppRow(
         headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Column {
-                Text(
+                if (proc != null) {
+                    Text(
+                        "Aberto há " + duration((now() - proc.startedAt).coerceAtLeast(0)) +
+                            " · " + memory(proc.rssKb)
+                    )
+                    if (!front && app.lastUsed > 0) {
+                        // "now() * 0" só faz o texto andar a cada segundo
+                        val away = System.currentTimeMillis() - app.lastUsed + now() * 0
+                        Text("Você saiu há " + duration(away.coerceAtLeast(0)))
+                    }
+                } else Text(
                     when {
-                        proc != null -> {
-                            val word = if (proc.count == 1) "processo" else "processos"
-                            val time = duration((now() - proc.startedAt).coerceAtLeast(0))
-                            "${proc.count} $word · ${memory(proc.rssKb)} · $time"
-                        }
                         app.disabled -> "Desativado"
                         app.lastUsed == 0L -> "Sem registro de uso"
-                        else -> "Usado em ${date(app.lastUsed)} · total ${duration(app.totalUsed)}"
-                    },
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                        else -> "Usado em ${date(app.lastUsed)}"
+                    }
                 )
                 val own = status?.takeIf {
                     inList && !app.disabled && it.text != "Fechado" && it.text != "Em uso"
@@ -723,25 +734,15 @@ private fun AppRow(
             }
         },
         trailingContent = {
-            Column(horizontalAlignment = Alignment.End) {
-                if (proc != null && !front && app.lastUsed > 0) {
-                    // "now() * 0" só faz o texto andar a cada segundo
-                    val away = System.currentTimeMillis() - app.lastUsed + now() * 0
-                    Text(
-                        "saiu há " + duration(away.coerceAtLeast(0)),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (playing) badge(R.drawable.ic_music, "Tocando mídia")
-                    if (sync) badge(R.drawable.ic_cloud, "Sincronização permitida")
-                    if (aggressive) badge(R.drawable.ic_bolt, "Modo agressivo")
-                    if (whitelisted) Icon(
-                        Icons.Filled.Favorite, "Sem otimização de bateria", Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (inList && showListBadge) badge(R.drawable.ic_block, "Na lista")
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (playing) badge(R.drawable.ic_music, "Tocando mídia")
+                if (sync) badge(R.drawable.ic_cloud, "Sincronização permitida")
+                if (aggressive) badge(R.drawable.ic_bolt, "Modo agressivo")
+                if (whitelisted) Icon(
+                    Icons.Filled.Favorite, "Sem otimização de bateria", Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (inList && showListBadge) badge(R.drawable.ic_block, "Na lista")
             }
         }
     )
@@ -752,7 +753,7 @@ private fun StatusChip(status: Status, now: () -> Long) = Surface(
     shape = RoundedCornerShape(8.dp),
     color = when {
         status.at != null -> MaterialTheme.colorScheme.tertiaryContainer
-        status.text.startsWith("Mantido") -> MaterialTheme.colorScheme.secondaryContainer
+        status.text.startsWith("Não fecha") -> MaterialTheme.colorScheme.secondaryContainer
         else -> MaterialTheme.colorScheme.surfaceContainerHighest
     },
     modifier = Modifier.padding(top = 4.dp)
@@ -790,9 +791,11 @@ private fun LegendDialog(dismiss: () -> Unit) = AlertDialog(
                 Spacer(Modifier.width(12.dp))
                 Text("Sem otimização de bateria: ignora o standby, mas ainda pode ser fechado")
             }
-            Text("\"Saiu há\": quanto tempo faz que você deixou o app.")
-            Text("Standby: o Android limita o app, mas ele continua na memória.")
-            Text("Fechar: parada forçada, o mesmo que \"Forçar parada\" nos ajustes.")
+            Text("Os selos da sua lista:")
+            Text("Standby em: quando o Android vai limitar o app.")
+            Text("Fecha em: quando o Exvent vai fechar.")
+            Text("Não fecha: está tocando, sincronizando ou fazendo uma tarefa.")
+            Text("Voltou sozinho: abriu de novo depois de fechado. O Exvent espera um pouco.")
         }
     }
 )

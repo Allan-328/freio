@@ -103,15 +103,15 @@ fun explain(now: Long, rules: Rules, f: Facts, s: State): Status {
     if (f.foreground) return Status("Em uso")
     val cooling = s.stoppedAt != null && now - s.stoppedAt < RESTOP_COOLDOWN
     if (!f.running) return Status("Fechado")
-    if (rules.music && f.playing) return Status("Mantido: tocando mídia")
+    if (rules.music && f.playing) return Status("Não fecha: tocando música ou vídeo")
     val can = allowed(rules, f)
     if (!can.standby && !can.stop) {
         return Status(
-            if (f.foregroundService && f.notification) "Mantido: ocupado (notificação fixa)"
-            else "Mantido: sincronizando"
+            if (f.foregroundService && f.notification) "Não fecha: ocupado com uma tarefa"
+            else "Não fecha: sincronizando"
         )
     }
-    if (cooling) return Status("Reabriu sozinho, recomeça em", s.stoppedAt!! + RESTOP_COOLDOWN)
+    if (cooling) return Status("Voltou sozinho, espera", s.stoppedAt!! + RESTOP_COOLDOWN)
     if (rules.backgroundMs == NEVER) return Status("Sem tempo limite")
     val leftAt = s.leftAt ?: now
     return when {
@@ -122,32 +122,29 @@ fun explain(now: Long, rules: Rules, f: Facts, s: State): Status {
         rules.method == Method.STANDBY_THEN_STOP && can.stop ->
             Status("Fecha em", leftAt + rules.backgroundMs + rules.inactiveMs)
         s.idled -> Status("Em standby")
-        else -> Status("Mantido: mídia ou sincronização")
+        else -> Status("Não fecha: música ou sincronização")
     }
 }
 
 /** Seções da tela, na ordem em que aparecem. */
 enum class Section(val title: String, val hint: String) {
-    IN_USE("Em uso", "Na tela agora"),
-    LIST_OPEN("Sua lista: abertos", "O selo diz quando fecha, ou por que foi mantido"),
-    RUNNING("Abertos em segundo plano", "Rodando e fora da sua lista"),
-    ALWAYS("Sempre ligados", "O Android mantém vivos"),
-    CACHED("Guardados na memória", "Em cache: o Android descarta quando precisa"),
-    LIST_CLOSED("Sua lista: fechados", "Sem nada rodando"),
-    CLOSED("Fechados", "Sem processo, mas podem voltar sozinhos"),
-    STOPPED("Parados de vez", "Só voltam quando algo os abrir"),
-    DISABLED("Desativados", "Não rodam até você reativar")
+    IN_USE("Na tela", "Em uso agora"),
+    LIST_OPEN("Abertos da sua lista", "O selo mostra o que vai acontecer"),
+    RUNNING("Abertos", "Fora da sua lista: o Exvent não mexe"),
+    ALWAYS("Sempre ligados", "Parte do sistema"),
+    LIST_CLOSED("Fechados da sua lista", "Tudo certo"),
+    CLOSED("Fechados", "Não estão rodando"),
+    DISABLED("Desativados", "Não abrem até você reativar")
 }
 
 /** [adj] é o oom_score_adj do app, ou null se não há processo. */
-fun sectionOf(disabled: Boolean, front: Boolean, inList: Boolean, adj: Int?, stopped: Boolean) =
+fun sectionOf(disabled: Boolean, front: Boolean, inList: Boolean, adj: Int?) =
     when {
         disabled -> Section.DISABLED
         front -> Section.IN_USE
         inList -> if (adj != null) Section.LIST_OPEN else Section.LIST_CLOSED
-        adj == null -> if (stopped) Section.STOPPED else Section.CLOSED
+        adj == null -> Section.CLOSED
         adj < 0 -> Section.ALWAYS
-        adj >= 900 -> Section.CACHED
         else -> Section.RUNNING
     }
 
