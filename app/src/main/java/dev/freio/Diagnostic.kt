@@ -5,8 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
 private class Check(val name: String, val ok: Boolean, val detail: String)
@@ -96,31 +94,10 @@ private suspend fun connectionReport(context: Context): String {
     }
     line("Shizuku uid") { Shizuku.getUid() }
     val result = ShizukuShell.run(context, "id")
-    report.appendLine("Serviço do Freio: " + (result?.second?.trim() ?: "NÃO CONECTOU"))
-    if (result == null) {
-        report.appendLine("Último erro: ${ShizukuShell.lastError}")
-        if (ShizukuShell.ready()) {
-            report.appendLine("--- log do sistema ---")
-            report.appendLine(withContext(Dispatchers.IO) { systemLog() })
-        }
-    }
+    report.appendLine("Comando de teste: " + (result?.second?.trim() ?: "sem Shizuku"))
+    report.appendLine("Últimas ações: " + Prefs(context).text("log").lines().take(5))
     return report.toString()
 }
-
-/**
- * Plano B só para diagnóstico: sem o serviço, lê o log pelo newProcess do Shizuku
- * (privado nesta versão da API) para descobrir por que o serviço não subiu.
- */
-private fun systemLog(): String = runCatching {
-    val method = Shizuku::class.java.getDeclaredMethod(
-        "newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java
-    )
-    method.isAccessible = true
-    val command = "logcat -d -t 3000 | grep -iE 'dev\\.freio|UserService|ShizukuServer' | tail -n 60"
-    val process = method.invoke(null, arrayOf("sh", "-c", command), null, null) as Process
-    process.inputStream.bufferedReader().readText().take(12_000).also { process.destroy() }
-        .ifBlank { "(nada sobre o Freio no log)" }
-}.getOrElse { "não foi possível ler o log: $it" }
 
 fun copy(context: Context, text: String) = context.getSystemService(ClipboardManager::class.java)
     .setPrimaryClip(ClipData.newPlainText("Freio", text))

@@ -12,13 +12,13 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        versionName = "0.5"
+        versionName = "0.6"
     }
     // Chave fixa no CI, para uma versão instalar por cima da outra
     System.getenv("FREIO_KEYSTORE")?.let {
         signingConfigs.getByName("debug").storeFile = file(it)
     }
-    buildFeatures { compose = true; aidl = true }
+    buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

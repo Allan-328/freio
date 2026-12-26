@@ -1,0 +1,84 @@
+package dev.freio
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** Mantém o motor rodando com o app fechado. */
+class EngineService : Service() {
+    private val executor = Executors.newSingleThreadScheduledExecutor()
+    private lateinit var wakeLock: PowerManager.WakeLock
+
+    // Com a tela apagada, segura a CPU só até os tempos limite vencerem
+    private val screen = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                val prefs = Prefs(context)
+                val wait = listOf("background", "inactive")
+                    .sumOf { prefs.int(it, 5).coerceIn(0, 20) }
+                wakeLock.acquire(minOf(wait + 1, 20) * 60_000L)
+            } else if (wakeLock.isHeld) wakeLock.release()
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "freio:motor")
+            .apply { setReferenceCounted(false) }
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel("motor", "Motor do Freio", NotificationManager.IMPORTANCE_MIN)
+        )
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = Notification.Builder(this, "motor")
+            .setSmallIcon(R.drawable.ic_fg)
+            .setContentTitle("Freio ativo")
+            .setContentIntent(open)
+            .build()
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(1, notification)
+        }
+        registerReceiver(screen, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        })
+        executor.scheduleWithFixedDelay(
+            { runCatching { Engine.tick(applicationContext) } }, 5, 5, TimeUnit.SECONDS
+        )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        executor.shutdownNow()
+        unregisterReceiver(screen)
+        if (wakeLock.isHeld) wakeLock.release()
+        super.onDestroy()
+    }
+}
+
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val prefs = Prefs(context)
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED &&
+            prefs.flag("enabled", true) && prefs.list.isNotEmpty()
+        ) context.startForegroundService(Intent(context, EngineService::class.java))
+    }
+}

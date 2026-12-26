@@ -112,7 +112,8 @@ object Parse {
         var pinned = false
         var recognized = false
         dump.lineSequence().forEach { line ->
-            if ("Task{" in line && " mode=" in line) pinned = "mode=pinned" in line
+            if ("Task{" in line && " mode=" in line) pinned = "mode=pinned" in line ||
+                ("mode=freeform" in line && "visible=true" in line)
             val match = record.find(line) ?: return@forEach
             recognized = true
             if (match.groupValues[1].toInt() != user) return@forEach
@@ -154,6 +155,13 @@ object Parse {
         return playing to sessions
     }
 
+    /** Saída de `grep . /proc/[0-9]*/oom_score_adj` */
+    fun adj(dump: String): Map<Int, Int> = dump.lineSequence().mapNotNull { line ->
+        val pid = line.removePrefix("/proc/").substringBefore('/').toIntOrNull()
+        val value = line.substringAfterLast(':').trim().toIntOrNull()
+        if (pid == null || value == null) null else pid to value
+    }.toMap()
+
     /** Saída de `cmd notification list`: usuário|pacote|id|tag|uid */
     fun notifications(dump: String): Set<String> =
         dump.lineSequence().mapNotNull { it.split('|').getOrNull(1) }.toSet()
@@ -175,4 +183,4 @@ object Parse {
     }.toList()
 }
 
-data class PsLine(val pid: Int, val etime: String, val rssKb: Long, val pkg: String)
+data class PsLine(val pid: Int, val etime: String, val rssKb: Long, val pkg: String, val adj: Int = 0)

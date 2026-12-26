@@ -76,6 +76,13 @@ class RulesTest {
         assertEquals(setOf("com.pip") to setOf("com.pip"), Parse.activities(dump))
     }
 
+    @Test fun oomAdj() {
+        assertEquals(
+            mapOf(12 to 900, 13 to -800),
+            Parse.adj("/proc/12/oom_score_adj:900\n/proc/13/oom_score_adj:-800\nerro")
+        )
+    }
+
     @Test fun parsers() {
         val dump = """
               topResumedActivity=ActivityRecord{1a u0 com.a/.Main t1}

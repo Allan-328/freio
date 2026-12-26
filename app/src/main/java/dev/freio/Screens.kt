@@ -250,7 +250,7 @@ fun GuideScreen(back: () -> Unit) {
 
             Ícones: proibido = na lista; nuvem = sincronização; raio = agressivo; nota = tocando; coração = fora da otimização de bateria.
 
-            O motor continua ativo com o app fechado. Depois de reiniciar o celular, inicie o Shizuku e abra o Freio.
+            O motor roda enquanto a notificação Freio ativo existir. No Xiaomi, ative o início automático e deixe a bateria sem restrições. Depois de reiniciar o celular, inicie o Shizuku e abra o Freio.
             """.trimIndent(),
             Modifier.padding(16.dp)
         )
