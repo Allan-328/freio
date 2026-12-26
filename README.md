@@ -1,12 +1,47 @@
+<div align="center">
+
+<img src="docs/icone.svg" alt="Ícone do Exvent">
+
 # Exvent
 
-Gerenciador de apps em segundo plano, com Material You e Shizuku. Uso pessoal.
+**Fecha os apps que insistem em ficar rodando em segundo plano.**
 
-O APK é gerado pelo GitHub Actions e publicado em Releases.
+Android 8+ · Material You · usa o Shizuku, sem root
 
-## Como funciona
-Um serviço em primeiro plano verifica a cada 3 s os apps da lista e aplica standby
-e/ou parada forçada conforme as definições, com comandos enviados pelo Shizuku
-(newProcess; o UserService não sobe em alguns aparelhos com Android 16).
+### [⬇️ Baixar o APK mais recente](../../releases/latest/download/Exvent.apk)
 
-As regras estão em `Rules.kt`, com testes em `RulesTest.kt`.
+</div>
+
+## O que ele faz
+
+- 📋 Você escolhe os apps; o Exvent põe em standby e depois fecha quando você sai deles
+- 🎵 Não fecha o que está na tela ou tocando mídia
+- 🔔 Respeita downloads, backups e outros serviços com notificação
+- ⚡ Botão "Fechar agora"
+- 🚫 Desativa e reativa apps
+- 🕘 Histórico e aviso quando um app volta sozinho várias vezes
+- 🎨 Cores do seu papel de parede (Android 12+)
+
+## Como instalar
+
+1. Instale o [Shizuku](https://shizuku.rikka.app/) e inicie o serviço
+2. Baixe e instale o `Exvent.apk`
+3. Abra o Exvent, toque em **Conectar** e permita
+4. Toque num app e ligue **Fechar automaticamente**
+
+No Xiaomi/POCO, ative também o início automático e deixe a bateria "sem restrições". Depois de reiniciar o celular, inicie o Shizuku de novo.
+
+## Código
+
+Kotlin e Jetpack Compose, em [`app/src/main/java/dev/freio`](app/src/main/java/dev/freio):
+
+| Arquivo | Parte |
+|---|---|
+| `Rules.kt` | As regras: quando pôr em standby ou fechar |
+| `Engine.kt`, `EngineService.kt` | O motor em segundo plano |
+| `Shell.kt` | Comandos pelo Shizuku |
+| `Home.kt`, `AppSheet.kt` | Tela principal e ficha do app |
+
+Cada envio ao GitHub roda os testes e publica um APK em [Releases](../../releases).
+
+> Projeto pessoal em desenvolvimento. Use por sua conta e risco: fechar um app pode atrasar as notificações dele.
