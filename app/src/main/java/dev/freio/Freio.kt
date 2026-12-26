@@ -71,6 +71,10 @@ object ShizukuShell {
     private var configured: IBinder? = null
     private val appOpsLock = Mutex()
 
+    /** Motivo da última falha, para o Diagnóstico. */
+    var lastError = "nenhum"
+        private set
+
     fun ready(): Boolean = Shizuku.pingBinder() && !Shizuku.isPreV11() &&
         Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
 
@@ -87,19 +91,31 @@ object ShizukuShell {
         pending?.let { d ->
             if (d.isCompleted && !d.await().asBinder().pingBinder()) pending = null
         }
-        val d = pending ?: CompletableDeferred<IShell>().also {
-            pending = it
-            @Suppress("DEPRECATION")
-            val version = context.packageManager.getPackageInfo(context.packageName, 0).versionCode
-            val args = Shizuku.UserServiceArgs(
-                ComponentName(context.packageName, ShellService::class.java.name)
-            ).daemon(true).processNameSuffix("shell").tag("shell").version(version)
-            Shizuku.bindUserService(args, connection)
+        @Suppress("DEPRECATION")
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionCode
+        val args = Shizuku.UserServiceArgs(
+            ComponentName(context.packageName, ShellService::class.java.name)
+        ).daemon(true).processNameSuffix("shell").tag("shell").version(version)
+        var d = pending
+        if (d == null) {
+            d = CompletableDeferred()
+            pending = d
+            runCatching { Shizuku.bindUserService(args, connection) }.onFailure {
+                lastError = "bindUserService: $it"
+                pending = null
+                return null
+            }
         }
-        val shell = withTimeoutOrNull(8_000) { d.await() }
-        if (shell == null) pending = null
+        val shell = withTimeoutOrNull(20_000) { d.await() }
+        if (shell == null) {
+            lastError = "o serviço não respondeu em 20 s"
+            pending = null
+            // Descarta um serviço travado para a próxima tentativa começar do zero
+            runCatching { Shizuku.unbindUserService(args, connection, true) }
+            return null
+        }
         // Um serviço novo (ou reiniciado) começa sem regras
-        else if (shell.asBinder() != configured) configure(context, shell)
+        if (shell.asBinder() != configured) configure(context, shell)
         return shell
     }
 
@@ -113,7 +129,9 @@ object ShizukuShell {
     private suspend fun <T> call(context: Context, block: (IShell) -> T): T? =
         withContext(Dispatchers.Main) {
             val shell = get(context.applicationContext) ?: return@withContext null
-            withContext(Dispatchers.IO) { runCatching { block(shell) }.getOrNull() }
+            withContext(Dispatchers.IO) {
+                runCatching { block(shell) }.onFailure { lastError = "chamada: $it" }.getOrNull()
+            }
         }
 
     /** Envia as regras atuais ao motor. */
