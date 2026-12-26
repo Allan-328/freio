@@ -11,11 +11,18 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: Manter a mesma assinatura entre builds
+      - name: Restaurar a chave de assinatura
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: debug-keystore-v1
+          path: ~/freio.keystore
+          key: freio-keystore-v2
+      - name: Criar a chave se não existir e mostrar a impressão digital
+        run: |
+          test -f ~/freio.keystore || keytool -genkeypair -keystore ~/freio.keystore \
+            -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Freio"
+          keytool -list -v -keystore ~/freio.keystore -storepass android | grep SHA256:
+          echo "FREIO_KEYSTORE=$HOME/freio.keystore" >> "$GITHUB_ENV"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.14.3

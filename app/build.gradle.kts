@@ -14,6 +14,10 @@ android {
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
         versionName = "0.4"
     }
+    // Chave fixa no CI, para uma versão instalar por cima da outra
+    System.getenv("FREIO_KEYSTORE")?.let {
+        signingConfigs.getByName("debug").storeFile = file(it)
+    }
     buildFeatures { compose = true; aidl = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
