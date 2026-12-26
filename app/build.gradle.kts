@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        versionName = "0.7"
+        versionName = "0.8"
     }
     // Chave fixa no CI, para uma versão instalar por cima da outra
     System.getenv("FREIO_KEYSTORE")?.let {

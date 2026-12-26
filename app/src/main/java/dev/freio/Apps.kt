@@ -23,7 +23,10 @@ data class AppItem(
 )
 
 class AppRepository(private val context: Context) {
-    private val cache = HashMap<String, Pair<String, ImageBitmap>>()
+    /** O que só muda quando o app é atualizado. */
+    private class Fixed(val label: String, val icon: ImageBitmap, val core: Boolean, val size: Long)
+
+    private val cache = HashMap<String, Fixed>()
 
     fun load(): List<AppItem> {
         val pm = context.packageManager
@@ -36,26 +39,30 @@ class AppRepository(private val context: Context) {
         return pm.getInstalledPackages(0).mapNotNull { info ->
             val app = info.applicationInfo ?: return@mapNotNull null
             val pkg = info.packageName
-            val (label, icon) = cache.getOrPut("$pkg:${info.lastUpdateTime}") {
+            val fixed = cache.getOrPut("$pkg:${info.lastUpdateTime}") {
                 val drawable = app.loadIcon(pm)
                 val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
                 drawable.setBounds(0, 0, 96, 96)
                 drawable.draw(Canvas(bitmap))
-                app.loadLabel(pm).toString() to bitmap.asImageBitmap()
+                Fixed(
+                    app.loadLabel(pm).toString(), bitmap.asImageBitmap(),
+                    pm.checkSignatures("android", pkg) == PackageManager.SIGNATURE_MATCH,
+                    File(app.sourceDir).length()
+                )
             }
             val kind = when {
                 app.uid % 100_000 < 10_000 -> Kind.OS
-                pm.checkSignatures("android", pkg) == PackageManager.SIGNATURE_MATCH -> Kind.CORE
+                fixed.core -> Kind.CORE
                 app.flags and ApplicationInfo.FLAG_SYSTEM != 0 -> Kind.SYSTEM
                 else -> Kind.USER
             }
             AppItem(
-                pkg, label, icon, kind, app.uid, app.targetSdkVersion, app.enabled,
+                pkg, fixed.label, fixed.icon, kind, app.uid, app.targetSdkVersion, app.enabled,
                 suspended = app.flags and ApplicationInfo.FLAG_SUSPENDED != 0,
                 stopped = app.flags and ApplicationInfo.FLAG_STOPPED != 0,
                 locked = kind == Kind.OS || pkg in protected,
                 installed = info.firstInstallTime, updated = info.lastUpdateTime,
-                apkSize = File(app.sourceDir).length(),
+                apkSize = fixed.size,
                 lastUsed = usage[pkg]?.lastTimeUsed?.takeIf { it > 1_000_000_000_000 } ?: 0,
                 totalUsed = usage[pkg]?.totalTimeInForeground ?: 0
             )

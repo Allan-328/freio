@@ -88,7 +88,7 @@ class RulesTest {
         assertEquals(90_000_000L, etimeMs("1-01:00:00"))
         assertEquals(Status("Standby em", 60_000), explain(10_000, rules, bg, used.copy(leftAt = 0)))
         assertEquals(
-            Status("Parada em", 120_000),
+            Status("Fecha em", 120_000),
             explain(70_000, rules, bg, used.copy(leftAt = 0, idled = true))
         )
     }
@@ -128,5 +128,25 @@ class RulesTest {
                     " 13 99910001 01:02 300 com.clone"
             ).single().pkg
         )
+    }
+
+    @Test fun sections() {
+        assertEquals(Section.LIST_OPEN, sectionOf(false, false, true, 905, false))
+        assertEquals(Section.LIST_CLOSED, sectionOf(false, false, true, null, true))
+        assertEquals(Section.STOPPED, sectionOf(false, false, false, null, true))
+        assertEquals(Section.CLOSED, sectionOf(false, false, false, null, false))
+        assertEquals(Section.ALWAYS, sectionOf(false, false, false, -800, false))
+        assertEquals(Section.CACHED, sectionOf(false, false, false, 900, false))
+        assertEquals(Section.IN_USE, sectionOf(false, true, true, 0, false))
+        assertEquals(Section.DISABLED, sectionOf(true, false, true, null, false))
+    }
+
+    @Test fun orientationHistoryIsNotAnActivity() {
+        val dump = """
+            source=ActivityRecord{1 u0 com.old.game/.Main t3} SCREEN_ORIENTATION_PORTRAIT
+            * Task{2 #4 mode=fullscreen visible=true}
+              * Hist #0: ActivityRecord{3 u0 com.app/.Main t4}
+        """.trimIndent()
+        assertEquals(setOf("com.app"), Parse.activities(dump)!!.second)
     }
 }

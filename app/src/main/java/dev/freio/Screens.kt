@@ -107,17 +107,17 @@ fun SettingsScreen(ready: Boolean, onChange: () -> Unit, back: () -> Unit) {
 
     PageScaffold("Definições", back) {
         Header("Lista")
-        switch("enabled", "Ativar Pulso", "Age apenas nos apps da lista", true)
+        switch("enabled", "Ativar exvent", "Age apenas nos apps da lista", true)
         choice(
-            "method", "Método de freio",
+            "method", "O que fazer com os apps da lista",
             listOf(
-                0 to "Standby e depois forçar parada",
-                1 to "Apenas standby, sem forçar parada",
-                2 to "Apenas forçar parada, sem standby"
+                0 to "Standby e depois fechar",
+                1 to "Só standby, sem fechar",
+                2 to "Só fechar, sem standby"
             ), 0
         )
-        choice("background", "Tempo limite em segundo plano", timeouts, 5)
-        choice("inactive", "Tempo limite inativo (depois do standby)", inactiveTimeouts, 5)
+        choice("background", "Esperar depois que você sai do app", timeouts, 5)
+        choice("inactive", "Depois do standby, esperar mais", inactiveTimeouts, 5)
         switch(
             "noActivity", "Parar apps sem tela",
             "Força a parada de apps que acordaram sozinhos, sem serem abertos", true
@@ -156,7 +156,7 @@ private fun status(context: Context, ready: Boolean): String {
     val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
     val shizuku = if (!ready) "desconectado" else
         "conectado (" + (if (rikka.shizuku.Shizuku.getUid() == 0) "root" else "shell") + ")"
-    return "Pulso $version\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
+    return "exvent $version\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
         "Shizuku: $shizuku\nSuspender apps: " + if (Build.VERSION.SDK_INT >= 28) "suportado" else "não"
 }
 
@@ -250,15 +250,13 @@ fun GuideScreen(back: () -> Unit) {
             """
             Toque em um app para ver as ações. Segure para marcar vários.
 
-            O Pulso só age nos apps da lista. Ao sair de um deles, o tempo em segundo plano começa a contar. Depois vem o standby e, após o tempo inativo, a parada forçada. Tirar o app dos recentes força a parada.
+            O exvent só fecha apps da sua lista. Depois que você sai de um deles, ele espera o primeiro tempo, põe em standby, espera o segundo tempo e fecha. Tirar o app dos recentes fecha direto.
 
-            Apps com serviço e notificação são poupados, a não ser que sejam agressivos.
+            Ficam abertos: o app na tela, o que está tocando mídia e o que tem serviço com notificação fixa (a não ser no modo agressivo).
 
-            Permitir sincronização: o app não entra em standby e não é parado enquanto tiver notificação ou serviço.
+            Sem otimização de bateria não impede o fechamento, só o standby.
 
-            Ícones: proibido = na lista; nuvem = sincronização; raio = agressivo; nota = tocando; coração = fora da otimização de bateria.
-
-            O motor roda enquanto a notificação Pulso ativo existir. No Xiaomi, ative o início automático e deixe a bateria sem restrições. Depois de reiniciar o celular, inicie o Shizuku e abra o Pulso.
+            O motor roda enquanto a notificação exvent ativo existir. No Xiaomi, ative o início automático e deixe a bateria sem restrições. Depois de reiniciar o celular, inicie o Shizuku e abra o exvent.
             """.trimIndent(),
             Modifier.padding(16.dp)
         )

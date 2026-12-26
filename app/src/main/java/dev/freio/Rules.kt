@@ -102,29 +102,54 @@ data class Status(val text: String, val at: Long? = null)
 fun explain(now: Long, rules: Rules, f: Facts, s: State): Status {
     if (f.foreground) return Status("Em uso")
     val cooling = s.stoppedAt != null && now - s.stoppedAt < RESTOP_COOLDOWN
-    if (!f.running) return Status("Parado")
-    if (rules.music && f.playing) return Status("Poupado: tocando mídia")
+    if (!f.running) return Status("Fechado")
+    if (rules.music && f.playing) return Status("Mantido: tocando mídia")
     val can = allowed(rules, f)
     if (!can.standby && !can.stop) {
         return Status(
-            if (f.foregroundService && f.notification) "Poupado: serviço com notificação"
-            else "Poupado: sincronização permitida"
+            if (f.foregroundService && f.notification) "Mantido: ocupado (notificação fixa)"
+            else "Mantido: sincronizando"
         )
     }
-    if (cooling) return Status("Voltou sozinho, nova tentativa em", s.stoppedAt!! + RESTOP_COOLDOWN)
+    if (cooling) return Status("Reabriu sozinho, recomeça em", s.stoppedAt!! + RESTOP_COOLDOWN)
     if (rules.backgroundMs == NEVER) return Status("Sem tempo limite")
     val leftAt = s.leftAt ?: now
     return when {
         rules.method != Method.STOP_ONLY && can.standby && !s.idled ->
             Status("Standby em", leftAt + rules.backgroundMs)
         rules.method == Method.STOP_ONLY && can.stop ->
-            Status("Parada em", leftAt + rules.backgroundMs)
+            Status("Fecha em", leftAt + rules.backgroundMs)
         rules.method == Method.STANDBY_THEN_STOP && can.stop ->
-            Status("Parada em", leftAt + rules.backgroundMs + rules.inactiveMs)
+            Status("Fecha em", leftAt + rules.backgroundMs + rules.inactiveMs)
         s.idled -> Status("Em standby")
-        else -> Status("Poupado: mídia ou sincronização")
+        else -> Status("Mantido: mídia ou sincronização")
     }
 }
+
+/** Seções da tela, na ordem em que aparecem. */
+enum class Section(val title: String, val hint: String) {
+    IN_USE("Em uso", "Na tela agora"),
+    LIST_OPEN("Sua lista: abertos", "O selo diz quando fecha, ou por que foi mantido"),
+    LIST_CLOSED("Sua lista: fechados", "Sem nada rodando"),
+    RUNNING("Abertos em segundo plano", "Rodando e fora da sua lista"),
+    ALWAYS("Sempre ligados", "O Android mantém vivos"),
+    CACHED("Guardados na memória", "Em cache: o Android descarta quando precisa"),
+    CLOSED("Fechados", "Sem processo, mas podem voltar sozinhos"),
+    STOPPED("Parados de vez", "Só voltam quando algo os abrir"),
+    DISABLED("Desativados", "Não rodam até você reativar")
+}
+
+/** [adj] é o oom_score_adj do app, ou null se não há processo. */
+fun sectionOf(disabled: Boolean, front: Boolean, inList: Boolean, adj: Int?, stopped: Boolean) =
+    when {
+        disabled -> Section.DISABLED
+        front -> Section.IN_USE
+        inList -> if (adj != null) Section.LIST_OPEN else Section.LIST_CLOSED
+        adj == null -> if (stopped) Section.STOPPED else Section.CLOSED
+        adj < 0 -> Section.ALWAYS
+        adj >= 900 -> Section.CACHED
+        else -> Section.RUNNING
+    }
 
 /** ETIME do ps: [[dias-]horas:]minutos:segundos */
 fun etimeMs(text: String): Long {
@@ -155,6 +180,8 @@ object Parse {
                 ("mode=freeform" in line && "visible=true" in line)
             val match = record.find(line) ?: return@forEach
             recognized = true
+            // Linhas de histórico de orientação citam apps que já fecharam
+            if (line.trimStart().startsWith("source=") || "OrientationSource" in line) return@forEach
             if (match.groupValues[1].toInt() != user) return@forEach
             val pkg = match.groupValues[2]
             all += pkg

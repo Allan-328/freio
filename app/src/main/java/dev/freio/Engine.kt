@@ -47,16 +47,22 @@ object Engine {
     }
 
     private fun gather(c: Config): Map<String, Facts> {
+        val running = Parse.processes(
+            read("ps", "-A", "-w", "-o", "PID,UID,ETIME,RSS,NAME"), userId
+        ).map { it.pkg }.toSet()
+        check(running.isNotEmpty()) { "lista de processos vazia" }
+        // Nada da lista rodando: não há o que decidir, então poupa as outras leituras
+        if (c.targets.none { it in running }) {
+            lastFront = emptySet()
+            lastRecents = null
+            return c.targets.associateWith { Facts(running = false) }
+        }
         val (resumed, withActivity) = checkNotNull(
             Parse.activities(read("dumpsys", "activity", "activities"), userId)
         ) { "formato de atividades não reconhecido" }
         // Com a tela apagada nada está "resumed": mantém o último app aberto
         val front = resumed.ifEmpty { lastFront }
         lastFront = front
-        val running = Parse.processes(
-            read("ps", "-A", "-w", "-o", "PID,UID,ETIME,RSS,NAME"), userId
-        ).map { it.pkg }.toSet()
-        check(running.isNotEmpty()) { "lista de processos vazia" }
         val recents = Parse.recents(read("dumpsys", "activity", "recents"))
         val before = lastRecents
         val swiped = if (recents != null && before != null) before - recents else emptySet()
@@ -104,7 +110,7 @@ object Engine {
                 val (action, state) = decide(now, c.rules, f, states[pkg] ?: State())
                 states[pkg] = state
                 perform(context, pkg, action)
-                if (action == Action.STOP) Status("Parado agora")
+                if (action == Action.STOP) Status("Fechado agora")
                 else explain(now, c.rules, f, state)
             }
         }.onFailure {
@@ -125,7 +131,7 @@ object Engine {
         return ok
     }
 
-    /** "Frear agora": sem esperar os tempos, mas com as mesmas proteções. -1 se falhar. */
+    /** "Fechar agora": sem esperar os tempos, mas com as mesmas proteções. -1 se falhar. */
     @Synchronized
     fun brake(context: Context): Int {
         val c = Config(context)

@@ -29,11 +29,11 @@ jobs:
       - run: gradle testDebugUnitTest assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: freio-apk
+          name: exvent-apk
           path: app/build/outputs/apk/debug/app-debug.apk
       - name: Publicar APK em Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk Pulso.apk
-          gh release create "v0.7-${{ github.run_number }}" Pulso.apk --title "Pulso 0.7 (${{ github.run_number }})" --notes "APK de teste"
+          cp app/build/outputs/apk/debug/app-debug.apk exvent.apk
+          gh release create "v0.8-${{ github.run_number }}" exvent.apk --title "exvent 0.8 (${{ github.run_number }})" --notes "APK de teste"

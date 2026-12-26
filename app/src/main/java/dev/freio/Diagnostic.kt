@@ -12,7 +12,7 @@ import rikka.shizuku.Shizuku
 private class Check(val name: String, val ok: Boolean, val detail: String)
 
 /**
- * Confere, no próprio aparelho, cada leitura de que o motor depende. Como o Freio
+ * Confere, no próprio aparelho, cada leitura de que o motor depende. Como o exvent
  * está aberto enquanto isso roda, ele mesmo serve de cobaia.
  */
 suspend fun diagnose(context: Context): String {
@@ -73,7 +73,7 @@ suspend fun diagnose(context: Context): String {
     }
 
     return buildString {
-        appendLine("Pulso: diagnóstico")
+        appendLine("exvent: diagnóstico")
         appendLine("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
         append(connection)
         checks.forEach { appendLine("${if (it.ok) "OK    " else "FALHOU"} ${it.name}: ${it.detail}") }
@@ -86,7 +86,7 @@ private suspend fun connectionReport(context: Context): String {
     fun line(name: String, value: () -> Any?) {
         report.appendLine("$name: " + runCatching { value() }.getOrElse { "erro $it" })
     }
-    line("Freio") {
+    line("exvent") {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName
     }
     line("Shizuku respondendo") { Shizuku.pingBinder() }
@@ -106,7 +106,9 @@ suspend fun fullReport(context: Context, summary: String): String {
     val out = StringBuilder(summary)
     val prefs = Prefs(context)
     out.appendLine("\n=== definições ===")
-    listOf("method", "background", "inactive").forEach { out.appendLine("$it=${prefs.int(it, -99)}") }
+    listOf("method" to 0, "background" to 5, "inactive" to 5).forEach { (key, default) ->
+        out.appendLine("$key=${prefs.int(key, default)}")
+    }
     listOf("enabled", "noActivity", "music", "autoAggressive", "appOps").forEach {
         out.appendLine("$it=${prefs.flag(it, it in listOf("enabled", "noActivity", "music"))}")
     }
@@ -125,7 +127,7 @@ suspend fun fullReport(context: Context, summary: String): String {
         "serviços" to "dumpsys activity services | grep -E 'ServiceRecord\\{|isForeground'",
         "standby" to prefs.list.joinToString("; ") { "echo $it \$(am get-inactive $it)" },
         "memória e bateria" to "dumpsys deviceidle whitelist | head -n 40",
-        "log do app" to "logcat -d -t 2000 --pid=${android.os.Process.myPid()} | grep -E ' [EWF] '"
+        "log do app" to "logcat -d -t 2000 --pid=${android.os.Process.myPid()} | grep -E ' [EWF] ' | grep -v -E 'InsetsSource|BpBinder|setInheritRt' | tail -n 100"
     ).forEach { (name, command) ->
         val result = ShizukuShell.run(context, "sh", "-c", "($command) 2>&1 | head -n 250")
         out.appendLine("\n=== $name ===\n" + (result?.second ?: "sem Shizuku"))
@@ -138,7 +140,7 @@ fun save(context: Context, text: String): String = runCatching {
         copy(context, text.take(100_000))
         return "Copiado para a área de transferência"
     }
-    val name = "pulso-diagnostico-${System.currentTimeMillis() / 1000}.txt"
+    val name = "exvent-diagnostico-${System.currentTimeMillis() / 1000}.txt"
     val values = ContentValues().apply {
         put(MediaStore.Downloads.DISPLAY_NAME, name)
         put(MediaStore.Downloads.MIME_TYPE, "text/plain")
@@ -149,4 +151,4 @@ fun save(context: Context, text: String): String = runCatching {
 }.getOrElse { "Não foi possível salvar: $it" }
 
 fun copy(context: Context, text: String) = context.getSystemService(ClipboardManager::class.java)
-    .setPrimaryClip(ClipData.newPlainText("Freio", text))
+    .setPrimaryClip(ClipData.newPlainText("exvent", text))

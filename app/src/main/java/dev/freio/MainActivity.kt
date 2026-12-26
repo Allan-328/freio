@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
             !Shizuku.pingBinder() -> toast("Abra o Shizuku e inicie o serviço")
             Shizuku.isPreV11() -> toast("Atualize o Shizuku")
             Shizuku.shouldShowRequestPermissionRationale() ->
-                toast("Libere o Pulso dentro do app Shizuku")
+                toast("Libere o exvent dentro do app Shizuku")
             else -> Shizuku.requestPermission(1)
         }
     }

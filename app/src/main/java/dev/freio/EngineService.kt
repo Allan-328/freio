@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit
 class EngineService : Service() {
     private val executor = Executors.newSingleThreadScheduledExecutor()
     private lateinit var wakeLock: PowerManager.WakeLock
+    private var connected = true
 
     // Com a tela apagada, segura a CPU só até os tempos limite vencerem
     private val screen = object : BroadcastReceiver() {
@@ -39,16 +40,9 @@ class EngineService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "freio:motor")
             .apply { setReferenceCounted(false) }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel("motor", "Motor do Pulso", NotificationManager.IMPORTANCE_MIN)
+            NotificationChannel("motor", "Motor do exvent", NotificationManager.IMPORTANCE_MIN)
         )
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification = Notification.Builder(this, "motor")
-            .setSmallIcon(R.drawable.ic_fg)
-            .setContentTitle("Pulso ativo")
-            .setContentIntent(open)
-            .build()
+        val notification = notice(true)
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
@@ -59,8 +53,29 @@ class EngineService : Service() {
             addAction(Intent.ACTION_SCREEN_ON)
         })
         executor.scheduleWithFixedDelay(
-            { runCatching { Engine.tick(applicationContext) } }, 1, 3, TimeUnit.SECONDS
+            {
+                runCatching {
+                    // Avisa na notificação quando o Shizuku cai, para não falhar calado
+                    val ready = Shell.ready()
+                    if (ready != connected) {
+                        connected = ready
+                        getSystemService(NotificationManager::class.java).notify(1, notice(ready))
+                    }
+                    Engine.tick(applicationContext)
+                }
+            }, 1, 3, TimeUnit.SECONDS
         )
+    }
+
+    private fun notice(ready: Boolean): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        return Notification.Builder(this, "motor")
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(if (ready) "exvent ativo" else "exvent parado: inicie o Shizuku")
+            .setContentIntent(open)
+            .build()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
