@@ -13,6 +13,10 @@ object Engine {
     private var lastFront = emptySet<String>()
     private var lastError = ""
 
+    /** Lido pela interface, que roda no mesmo processo. */
+    @Volatile var status: Map<String, Status> = emptyMap()
+        private set
+
     private class Config(context: Context) {
         val prefs = Prefs(context)
         val enabled = prefs.flag("enabled", true)
@@ -87,6 +91,7 @@ object Engine {
         val c = Config(context)
         if (!c.enabled || c.targets.isEmpty()) {
             states.clear()
+            status = emptyMap()
             lastRecents = null
             return
         }
@@ -95,10 +100,12 @@ object Engine {
             lastError = ""
             states.keys.retainAll(facts.keys)
             val now = SystemClock.elapsedRealtime()
-            facts.forEach { (pkg, f) ->
+            status = facts.mapValues { (pkg, f) ->
                 val (action, state) = decide(now, c.rules, f, states[pkg] ?: State())
                 states[pkg] = state
                 perform(context, pkg, action)
+                if (action == Action.STOP) Status("Parado agora")
+                else explain(now, c.rules, f, state)
             }
         }.onFailure {
             if (it.message != lastError) note(context, "Erro no motor: ${it.message}")

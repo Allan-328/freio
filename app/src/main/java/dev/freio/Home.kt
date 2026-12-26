@@ -17,7 +17,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import android.os.SystemClock
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -82,9 +86,12 @@ fun HomeScreen(
             while (true) {
                 val repository = state.repository
                     ?: AppRepository(context.applicationContext).also { state.repository = it }
-                state.apps = withContext(Dispatchers.IO) { repository.load() }
+                if (state.apps == null) {
+                    state.apps = withContext(Dispatchers.IO) { repository.load() }
+                }
                 state.snapshot = if (ready) ShizukuShell.snapshot(context) else null
-                delay(3_000)
+                state.apps = withContext(Dispatchers.IO) { repository.load() }
+                delay(1_000)
             }
         }
     }
@@ -94,6 +101,19 @@ fun HomeScreen(
         list = if (add) prefs.list + (packages - locked) else prefs.list - packages.toSet()
         prefs.put("selected", list)
         onChange()
+    }
+
+    // Relógio da tela: os contadores andam sem esperar a próxima leitura
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    var status by remember { mutableStateOf(Engine.status) }
+    LaunchedEffect(owner) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                now = SystemClock.elapsedRealtime()
+                status = Engine.status
+                delay(1_000 - now % 1_000)
+            }
+        }
     }
 
     BackHandler(marked.isNotEmpty() || query != null) { marked = emptySet(); query = null }
@@ -119,7 +139,7 @@ fun HomeScreen(
             ModalDrawerSheet {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
                     Text(
-                        "Freio", Modifier.padding(16.dp),
+                        "Pulso", Modifier.padding(16.dp),
                         style = MaterialTheme.typography.headlineMedium
                     )
                     @Composable
@@ -177,7 +197,7 @@ fun HomeScreen(
                     ) else TopAppBar(
                         title = {
                             val q = query
-                            if (q == null) Text("Freio")
+                            if (q == null) Text("Pulso", fontWeight = FontWeight.Bold)
                             else TextField(
                                 value = q, onValueChange = { query = it },
                                 placeholder = { Text("Buscar app") }, singleLine = true
@@ -219,7 +239,7 @@ fun HomeScreen(
                             }
                         }
                     )
-                    PrimaryTabRow(selectedTabIndex = tabs.indexOf(state.tab).coerceAtLeast(0)) {
+                    PrimaryScrollableTabRow(edgePadding = 12.dp, selectedTabIndex = tabs.indexOf(state.tab).coerceAtLeast(0)) {
                         tabs.forEach { name ->
                             Tab(
                                 state.tab == name, onClick = { state.tab = name },
@@ -239,7 +259,8 @@ fun HomeScreen(
                             if (n == null) "Sem conexão com o Shizuku" else "$n app(s) freado(s)"
                         )
                     }
-                }) { Text("Frear agora") }
+                }, icon = { Icon(painterResource(R.drawable.ic_bolt), null) },
+                    text = { Text("Parar agora") })
             }
         ) { padding ->
             val q = query.orEmpty()
@@ -295,7 +316,20 @@ fun HomeScreen(
                     }
                 }
                 if (ready && !prefs.flag("enabled", true)) item {
-                    Text("Freio desativado nas definições", Modifier.padding(16.dp))
+                    Text("Pulso desativado nas definições", Modifier.padding(16.dp))
+                }
+                if (ready && state.apps != null) item(key = "resumo") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Stat("Executando", visible.count { it.pkg in running }, Modifier.weight(1f))
+                        Stat("Na lista", visible.count { it.pkg in list }, Modifier.weight(1f))
+                        Stat(
+                            "Parados", visible.count { it.pkg in list && it.pkg !in running },
+                            Modifier.weight(1f)
+                        )
+                    }
                 }
                 if (state.apps == null) item {
                     LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
@@ -307,32 +341,32 @@ fun HomeScreen(
                     }
                     if (apps.isEmpty()) return@forEach
                     item(key = title) {
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                        ) {
-                            Text(
-                                title, Modifier.weight(1f),
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text("${apps.size}")
-                        }
+                        Text(
+                            "$title · ${apps.size}",
+                            Modifier.padding(start = 28.dp, top = 16.dp, bottom = 8.dp),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
-                    items(apps, key = { it.pkg }) { app ->
+                    itemsIndexed(apps, key = { _, app -> app.pkg }) { index, app ->
+                        // Grupo com cantos grandes nas pontas, como nos ajustes do Android
+                        val top = if (index == 0) 24.dp else 4.dp
+                        val bottom = if (index == apps.lastIndex) 24.dp else 4.dp
                         AppRow(
-                            app, running[app.pkg], snapshot,
+                            app, running[app.pkg], snapshot, status[app.pkg], now,
                             inList = app.pkg in list, sync = app.pkg in sync,
                             aggressive = app.pkg in aggressive, marked = app.pkg in marked,
-                            modifier = Modifier.combinedClickable(
-                                onClick = {
-                                    if (marked.isEmpty()) chosen = app
-                                    else if (!app.locked) marked =
-                                        if (app.pkg in marked) marked - app.pkg
-                                        else marked + app.pkg
-                                },
-                                onLongClick = { if (!app.locked) marked = marked + app.pkg }
-                            )
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 1.dp)
+                                .clip(RoundedCornerShape(top, top, bottom, bottom))
+                                .combinedClickable(
+                                    onClick = {
+                                        if (marked.isEmpty()) chosen = app
+                                        else if (!app.locked) marked =
+                                            if (app.pkg in marked) marked - app.pkg
+                                            else marked + app.pkg
+                                    },
+                                    onLongClick = { if (!app.locked) marked = marked + app.pkg }
+                                )
                         )
                     }
                 }
@@ -388,8 +422,20 @@ fun HomeScreen(
 }
 
 @Composable
+private fun Stat(label: String, value: Int, modifier: Modifier) = Card(
+    modifier, shape = RoundedCornerShape(24.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+) {
+    Column(Modifier.padding(16.dp)) {
+        Text("$value", style = MaterialTheme.typography.headlineMedium)
+        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    }
+}
+
+@Composable
 private fun AppRow(
-    app: AppItem, proc: Proc?, snapshot: Snapshot?, inList: Boolean, sync: Boolean,
+    app: AppItem, proc: Proc?, snapshot: Snapshot?, status: Status?, now: Long,
+    inList: Boolean, sync: Boolean,
     aggressive: Boolean, marked: Boolean, modifier: Modifier
 ) {
     val context = LocalContext.current
@@ -401,7 +447,7 @@ private fun AppRow(
                 else -> ""
             }
             val word = if (proc.count == 1) "processo" else "processos"
-            "${proc.count} $word$type, ativo há ${proc.time}"
+            "${proc.count} $word$type · ${duration((now - proc.startedAt).coerceAtLeast(0))}"
         }
         app.lastUsed == 0L -> "(sem registro de uso)"
         else -> "(último: ${date(app.lastUsed)}, total: ${duration(app.totalUsed)})"
@@ -418,17 +464,34 @@ private fun AppRow(
         modifier = modifier,
         colors = ListItemDefaults.colors(
             containerColor = if (marked) MaterialTheme.colorScheme.secondaryContainer
-            else MaterialTheme.colorScheme.surface
+            else MaterialTheme.colorScheme.surfaceContainer
         ),
         leadingContent = { Image(BitmapPainter(app.icon), null, Modifier.size(44.dp)) },
         headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
-            Text(description, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column {
+                Text(description, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (inList && status != null) {
+                    val left = status.at?.let { " " + duration((it - now).coerceAtLeast(0)) }.orEmpty()
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        Text(
+                            status.text + left, Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
         },
         trailingContent = {
             Column(horizontalAlignment = Alignment.End) {
-                if (inList && app.lastUsed > 0 && app.pkg !in snapshot?.front.orEmpty()) {
-                    Text(duration((System.currentTimeMillis() - app.lastUsed).coerceAtLeast(0)))
+                if (proc != null && app.lastUsed > 0 && app.pkg !in snapshot?.front.orEmpty()) {
+                    // Há quanto tempo saiu do app; "now" força a atualização a cada segundo
+                    val away = System.currentTimeMillis() - app.lastUsed + now * 0
+                    Text(duration(away.coerceAtLeast(0)), style = MaterialTheme.typography.labelMedium)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (app.pkg in snapshot?.playing.orEmpty()) {
@@ -442,13 +505,14 @@ private fun AppRow(
                             toast(context, "Fora da otimização de bateria: não entra em standby")
                         }
                     )
-                    if (inList) badge(R.drawable.ic_block, "Na lista Freio")
+                    if (inList) badge(R.drawable.ic_block, "Na lista")
                 }
             }
         }
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AppDialog(
     app: AppItem, snapshot: Snapshot?, inList: Boolean, changes: Int,
@@ -489,13 +553,16 @@ private fun AppDialog(
         }
     }
 
-    AlertDialog(
-        onDismissRequest = dismiss,
-        icon = { Image(BitmapPainter(app.icon), null, Modifier.size(40.dp)) },
-        title = { Text(app.label) },
-        confirmButton = { TextButton(onClick = dismiss) { Text("Fechar") } },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+    ModalBottomSheet(onDismissRequest = dismiss) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState())
+                    .padding(start = 24.dp, end = 24.dp, bottom = 24.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(BitmapPainter(app.icon), null, Modifier.size(48.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Text(app.label, style = MaterialTheme.typography.headlineSmall)
+                }
                 @Composable
                 fun option(text: String, action: () -> Unit) = Text(
                     text, Modifier.fillMaxWidth().clickable(onClick = action)
@@ -522,7 +589,7 @@ private fun AppDialog(
                     dismiss()
                 }
                 if (!app.locked) {
-                    option(if (inList) "Remover da lista Freio" else "Adicionar à lista Freio") {
+                    option(if (inList) "Remover da lista" else "Adicionar à lista") {
                         setList(!inList)
                         dismiss()
                     }
@@ -544,7 +611,7 @@ private fun AppDialog(
                     }
                 } else {
                     if (disabled) option("Ativar") { toggleDisabled() }
-                    if (inList) option("Remover da lista Freio") {
+                    if (inList) option("Remover da lista") {
                         setList(false)
                         dismiss()
                     }
@@ -555,8 +622,7 @@ private fun AppDialog(
                 }
                 if (app.pkg in snapshot?.services.orEmpty()) Text("(Serviço em primeiro plano)")
             }
-        }
-    )
+    }
 
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },

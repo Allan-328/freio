@@ -4,12 +4,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Process
+import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.provider.Telephony
 import android.telecom.TelecomManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -36,7 +39,7 @@ class Prefs(context: Context) {
         int(key, default).let { if (it < 0) NEVER else it * 60_000L }
 }
 
-data class Proc(val count: Int, val time: String, val rssKb: Long, val adj: Int)
+data class Proc(val count: Int, val startedAt: Long, val rssKb: Long, val adj: Int)
 
 data class Snapshot(
     val running: Map<String, Proc>, val front: Set<String>, val playing: Set<String>,
@@ -75,20 +78,28 @@ object ShizukuShell {
     suspend fun snapshot(context: Context): Snapshot? = if (!ready()) null else
         withContext(Dispatchers.IO) {
             runCatching {
-                val running = Engine.processes().groupBy { it.pkg }.mapValues { (_, list) ->
-                    val oldest = list.map { it.etime }
-                        .maxWith(compareBy<String> { it.length }.thenBy { it })
-                    Proc(list.size, oldest, list.sumOf { it.rssKb }, list.minOf { it.adj })
+                coroutineScope {
+                    fun out(vararg cmd: String) = async { Shell.exec(*cmd).second }
+                    val processes = async { Engine.processes() }
+                    val activities = out("dumpsys", "activity", "activities")
+                    val media = out("dumpsys", "media_session")
+                    val services = out("dumpsys", "activity", "services")
+                    val white = out("cmd", "deviceidle", "whitelist")
+                    val now = SystemClock.elapsedRealtime()
+                    val running = processes.await().groupBy { it.pkg }.mapValues { (_, list) ->
+                        Proc(
+                            list.size, now - list.maxOf { etimeMs(it.etime) },
+                            list.sumOf { it.rssKb }, list.minOf { it.adj }
+                        )
+                    }
+                    Snapshot(
+                        running,
+                        Parse.activities(activities.await(), userId)?.first.orEmpty(),
+                        Parse.media(media.await()).first,
+                        Parse.foregroundServices(services.await()),
+                        Parse.batteryWhitelist(white.await())
+                    )
                 }
-                fun out(vararg cmd: String) = Shell.exec(*cmd).second
-                Snapshot(
-                    running,
-                    Parse.activities(out("dumpsys", "activity", "activities"), userId)
-                        ?.first.orEmpty(),
-                    Parse.media(out("dumpsys", "media_session")).first,
-                    Parse.foregroundServices(out("dumpsys", "activity", "services")),
-                    Parse.batteryWhitelist(out("cmd", "deviceidle", "whitelist"))
-                )
             }.getOrNull()
         }
 

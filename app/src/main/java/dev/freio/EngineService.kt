@@ -39,14 +39,14 @@ class EngineService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "freio:motor")
             .apply { setReferenceCounted(false) }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel("motor", "Motor do Freio", NotificationManager.IMPORTANCE_MIN)
+            NotificationChannel("motor", "Motor do Pulso", NotificationManager.IMPORTANCE_MIN)
         )
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
         val notification = Notification.Builder(this, "motor")
             .setSmallIcon(R.drawable.ic_fg)
-            .setContentTitle("Freio ativo")
+            .setContentTitle("Pulso ativo")
             .setContentIntent(open)
             .build()
         if (Build.VERSION.SDK_INT >= 34) {
@@ -59,7 +59,7 @@ class EngineService : Service() {
             addAction(Intent.ACTION_SCREEN_ON)
         })
         executor.scheduleWithFixedDelay(
-            { runCatching { Engine.tick(applicationContext) } }, 5, 5, TimeUnit.SECONDS
+            { runCatching { Engine.tick(applicationContext) } }, 1, 3, TimeUnit.SECONDS
         )
     }
 

@@ -2,6 +2,8 @@ package dev.freio
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
+import android.provider.MediaStore
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -71,7 +73,7 @@ suspend fun diagnose(context: Context): String {
     }
 
     return buildString {
-        appendLine("Freio: diagnóstico")
+        appendLine("Pulso: diagnóstico")
         appendLine("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
         append(connection)
         checks.forEach { appendLine("${if (it.ok) "OK    " else "FALHOU"} ${it.name}: ${it.detail}") }
@@ -98,6 +100,53 @@ private suspend fun connectionReport(context: Context): String {
     report.appendLine("Últimas ações: " + Prefs(context).text("log").lines().take(5))
     return report.toString()
 }
+
+/** Tudo que ajuda a depurar, já filtrado para não ficar enorme. */
+suspend fun fullReport(context: Context, summary: String): String {
+    val out = StringBuilder(summary)
+    val prefs = Prefs(context)
+    out.appendLine("\n=== definições ===")
+    listOf("method", "background", "inactive").forEach { out.appendLine("$it=${prefs.int(it, -99)}") }
+    listOf("enabled", "noActivity", "music", "autoAggressive", "appOps").forEach {
+        out.appendLine("$it=${prefs.flag(it, it in listOf("enabled", "noActivity", "music"))}")
+    }
+    out.appendLine("lista=${prefs.list}\nsync=${prefs.set("sync")}\nagressivos=${prefs.set("aggressive")}")
+    out.appendLine("\n=== estado do motor ===")
+    val now = android.os.SystemClock.elapsedRealtime()
+    Engine.status.forEach { (pkg, s) ->
+        out.appendLine("$pkg: ${s.text} ${s.at?.let { duration((it - now).coerceAtLeast(0)) }.orEmpty()}")
+    }
+    out.appendLine("\n=== registro ===\n" + prefs.text("log"))
+    listOf(
+        "atividades" to "dumpsys activity activities | grep -E 'Resumed|Task\\{|ActivityRecord\\{|mode='",
+        "recentes" to "dumpsys activity recents | grep -E 'Recent #|realActivity|mActivityComponent'",
+        "mídia" to "dumpsys media_session | grep -E 'package=|PlaybackState|active='",
+        "notificações" to "cmd notification list",
+        "serviços" to "dumpsys activity services | grep -E 'ServiceRecord\\{|isForeground'",
+        "standby" to prefs.list.joinToString("; ") { "echo $it \$(am get-inactive $it)" },
+        "memória e bateria" to "dumpsys deviceidle whitelist | head -n 40",
+        "log do app" to "logcat -d -t 2000 --pid=${android.os.Process.myPid()} | grep -E ' [EWF] '"
+    ).forEach { (name, command) ->
+        val result = ShizukuShell.run(context, "sh", "-c", "($command) 2>&1 | head -n 250")
+        out.appendLine("\n=== $name ===\n" + (result?.second ?: "sem Shizuku"))
+    }
+    return out.toString()
+}
+
+fun save(context: Context, text: String): String = runCatching {
+    if (Build.VERSION.SDK_INT < 29) {
+        copy(context, text.take(100_000))
+        return "Copiado para a área de transferência"
+    }
+    val name = "pulso-diagnostico-${System.currentTimeMillis() / 1000}.txt"
+    val values = ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, name)
+        put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+    }
+    val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
+    context.contentResolver.openOutputStream(uri)!!.use { it.write(text.toByteArray()) }
+    "Salvo em Downloads: $name"
+}.getOrElse { "Não foi possível salvar: $it" }
 
 fun copy(context: Context, text: String) = context.getSystemService(ClipboardManager::class.java)
     .setPrimaryClip(ClipData.newPlainText("Freio", text))

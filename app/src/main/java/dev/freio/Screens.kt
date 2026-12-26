@@ -106,8 +106,8 @@ fun SettingsScreen(ready: Boolean, onChange: () -> Unit, back: () -> Unit) {
     }
 
     PageScaffold("Definições", back) {
-        Header("Lista Freio")
-        switch("enabled", "Ativar Freio", "Age apenas nos apps da lista Freio", true)
+        Header("Lista")
+        switch("enabled", "Ativar Pulso", "Age apenas nos apps da lista", true)
         choice(
             "method", "Método de freio",
             listOf(
@@ -156,7 +156,7 @@ private fun status(context: Context, ready: Boolean): String {
     val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
     val shizuku = if (!ready) "desconectado" else
         "conectado (" + (if (rikka.shizuku.Shizuku.getUid() == 0) "root" else "shell") + ")"
-    return "Freio $version\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
+    return "Pulso $version\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
         "Shizuku: $shizuku\nSuspender apps: " + if (Build.VERSION.SDK_INT >= 28) "suportado" else "não"
 }
 
@@ -227,7 +227,15 @@ fun DiagnosticScreen(back: () -> Unit) {
             val text = report
             if (text == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             else {
-                Button(onClick = { copy(context, text) }) { Text("Copiar relatório") }
+                Button(onClick = { copy(context, text) }) { Text("Copiar resumo") }
+                val scope = rememberCoroutineScope()
+                var saved by remember { mutableStateOf<String?>(null) }
+                FilledTonalButton(onClick = {
+                    saved = "Coletando…"
+                    scope.launch { saved = save(context, fullReport(context, text)) }
+                }) { Text("Salvar relatório completo") }
+                saved?.let { Text(it) }
+                Text("O completo tem nomes de apps e pode citar músicas e links abertos.")
                 Spacer(Modifier.height(12.dp))
                 SelectionContainer { Text(text, fontFamily = FontFamily.Monospace) }
             }
@@ -242,7 +250,7 @@ fun GuideScreen(back: () -> Unit) {
             """
             Toque em um app para ver as ações. Segure para marcar vários.
 
-            O Freio só age nos apps da lista Freio. Ao sair de um deles, o tempo em segundo plano começa a contar. Depois vem o standby e, após o tempo inativo, a parada forçada. Tirar o app dos recentes força a parada.
+            O Pulso só age nos apps da lista. Ao sair de um deles, o tempo em segundo plano começa a contar. Depois vem o standby e, após o tempo inativo, a parada forçada. Tirar o app dos recentes força a parada.
 
             Apps com serviço e notificação são poupados, a não ser que sejam agressivos.
 
@@ -250,7 +258,7 @@ fun GuideScreen(back: () -> Unit) {
 
             Ícones: proibido = na lista; nuvem = sincronização; raio = agressivo; nota = tocando; coração = fora da otimização de bateria.
 
-            O motor roda enquanto a notificação Freio ativo existir. No Xiaomi, ative o início automático e deixe a bateria sem restrições. Depois de reiniciar o celular, inicie o Shizuku e abra o Freio.
+            O motor roda enquanto a notificação Pulso ativo existir. No Xiaomi, ative o início automático e deixe a bateria sem restrições. Depois de reiniciar o celular, inicie o Shizuku e abra o Pulso.
             """.trimIndent(),
             Modifier.padding(16.dp)
         )

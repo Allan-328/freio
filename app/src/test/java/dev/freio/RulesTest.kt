@@ -83,6 +83,24 @@ class RulesTest {
         )
     }
 
+    @Test fun statusAndTime() {
+        assertEquals(3_723_000L, etimeMs("01:02:03"))
+        assertEquals(90_000_000L, etimeMs("1-01:00:00"))
+        assertEquals(Status("Standby em", 60_000), explain(10_000, rules, bg, used.copy(leftAt = 0)))
+        assertEquals(
+            Status("Parada em", 120_000),
+            explain(70_000, rules, bg, used.copy(leftAt = 0, idled = true))
+        )
+    }
+
+    @Test fun staleResumedIsNotForeground() {
+        val dump = """
+              mLastFocusedResumedActivity: ActivityRecord{1a u0 com.old/.Main t1}
+              ResumedActivity: ActivityRecord{2b u0 com.now/.Main t2}
+        """
+        assertEquals(setOf("com.now"), Parse.activities(dump)!!.first)
+    }
+
     @Test fun parsers() {
         val dump = """
               topResumedActivity=ActivityRecord{1a u0 com.a/.Main t1}

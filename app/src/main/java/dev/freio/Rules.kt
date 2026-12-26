@@ -96,10 +96,49 @@ fun decide(now: Long, rules: Rules, f: Facts, s: State): Pair<Action, State> {
     }
 }
 
+/** O que o motor pretende fazer. [at] é o prazo, no relógio de [decide]. */
+data class Status(val text: String, val at: Long? = null)
+
+fun explain(now: Long, rules: Rules, f: Facts, s: State): Status {
+    if (f.foreground) return Status("Em uso")
+    val cooling = s.stoppedAt != null && now - s.stoppedAt < RESTOP_COOLDOWN
+    if (!f.running) return Status("Parado")
+    if (rules.music && f.playing) return Status("Poupado: tocando mídia")
+    val can = allowed(rules, f)
+    if (!can.standby && !can.stop) {
+        return Status(
+            if (f.foregroundService && f.notification) "Poupado: serviço com notificação"
+            else "Poupado: sincronização permitida"
+        )
+    }
+    if (cooling) return Status("Voltou sozinho, nova tentativa em", s.stoppedAt!! + RESTOP_COOLDOWN)
+    if (rules.backgroundMs == NEVER) return Status("Sem tempo limite")
+    val leftAt = s.leftAt ?: now
+    return when {
+        rules.method != Method.STOP_ONLY && can.standby && !s.idled ->
+            Status("Standby em", leftAt + rules.backgroundMs)
+        rules.method == Method.STOP_ONLY && can.stop ->
+            Status("Parada em", leftAt + rules.backgroundMs)
+        rules.method == Method.STANDBY_THEN_STOP && can.stop ->
+            Status("Parada em", leftAt + rules.backgroundMs + rules.inactiveMs)
+        s.idled -> Status("Em standby")
+        else -> Status("Poupado: mídia ou sincronização")
+    }
+}
+
+/** ETIME do ps: [[dias-]horas:]minutos:segundos */
+fun etimeMs(text: String): Long {
+    val days = text.substringBefore('-', "0").toLongOrNull() ?: 0
+    val seconds = text.substringAfter('-').split(':')
+        .fold(0L) { total, part -> total * 60 + (part.toLongOrNull() ?: 0) }
+    return (days * 86_400 + seconds) * 1000
+}
+
 object Parse {
     private val record = Regex("""ActivityRecord\{\S+ u(\d+) ([\w.]+)/""")
     private val service = Regex("""ServiceRecord\{\S+ u\d+ ([\w.]+)/""")
     private val component = Regex("""(?:realActivity|mActivityComponent|baseActivity)=\{?([\w.]+)/""")
+    private val resumed = Regex("""^\s*(?:topResumedActivity|mTopResumedActivity|mResumedActivity|ResumedActivity|Resumed)\s*[=:]""")
     private val playingState = Regex("""state=(?:PLAYING\(3\)|3\b)""")
 
     /**
@@ -119,7 +158,7 @@ object Parse {
             if (match.groupValues[1].toInt() != user) return@forEach
             val pkg = match.groupValues[2]
             all += pkg
-            if (pinned || "ResumedActivity" in line) front += pkg
+            if (pinned || resumed.containsMatchIn(line)) front += pkg
         }
         return if (recognized) front to all else null
     }
