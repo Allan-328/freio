@@ -265,6 +265,8 @@ fun HomeScreen(
 
     val scrollKey = if (q.isEmpty()) tab else "busca"
     val listState = state.scroll.getOrPut(scrollKey) { LazyListState() }
+    // Cada busca nova começa do topo
+    LaunchedEffect(q) { if (q.isNotEmpty()) listState.scrollToItem(0) }
 
     ModalNavigationDrawer(
         drawerState = drawer,
