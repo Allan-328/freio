@@ -84,7 +84,7 @@ class HomeState {
         val result = ShizukuShell.run(
             context, "sh", "-c",
             "for p in ${packages.joinToString(" ")}; do " +
-                "echo \"$p $(cmd activity get-inactive --user $userId $p)\"; done"
+                "echo \"\$p \$(cmd activity get-inactive --user $userId \$p)\"; done"
         ) ?: return
         standby = Parse.idle(result.second)
     }
