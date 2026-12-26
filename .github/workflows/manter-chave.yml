@@ -1,0 +1,18 @@
+# O GitHub apaga um cache sem uso há 7 dias. Enquanto a chave não tem cópia
+# cifrada no repositório, este trabalho a lê a cada 3 dias para ela não sumir.
+name: Manter a chave
+on:
+  schedule:
+    - cron: "17 9 */3 * *"
+  workflow_dispatch:
+jobs:
+  tocar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - if: ${{ hashFiles('chave.enc') == '' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/freio.keystore
+          key: freio-keystore-v2
+          fail-on-cache-miss: true

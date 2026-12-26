@@ -11,18 +11,52 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: Restaurar a chave de assinatura
-        uses: actions/cache@v4
+      # A chave fica guardada no repositório, cifrada com o segredo SENHA_DA_CHAVE.
+      # Enquanto essa cópia não existe, vem do cache do Actions.
+      - name: Restaurar a chave do cache
+        if: ${{ hashFiles('chave.enc') == '' }}
+        uses: actions/cache/restore@v4
         with:
           path: ~/freio.keystore
           key: freio-keystore-v2
-      - name: Criar a chave se não existir e mostrar a impressão digital
+      - name: Preparar a chave de assinatura
+        env:
+          SENHA: ${{ secrets.SENHA_DA_CHAVE }}
         run: |
-          test -f ~/freio.keystore || keytool -genkeypair -keystore ~/freio.keystore \
-            -storepass android -keypass android -alias androiddebugkey \
-            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Freio"
-          keytool -list -v -keystore ~/freio.keystore -storepass android | grep SHA256:
-          echo "FREIO_KEYSTORE=$HOME/freio.keystore" >> "$GITHUB_ENV"
+          key="$HOME/freio.keystore"
+          original="D4:05:6A:5C:13:5B:8A:1D:5A:79:37:10:68:74:91:E4:0E:D8:BF:DF:4E:69:3D:B7:8E:65:78:18:45:CC:35:EC"
+          cipher="-aes-256-cbc -pbkdf2 -iter 600000 -md sha256"
+          if [ -f chave.enc ] && [ -n "$SENHA" ]; then
+            openssl enc -d $cipher -in chave.enc -out "$key" -pass env:SENHA
+          fi
+          if [ ! -f "$key" ]; then
+            # Uma chave nova impediria instalar por cima. Só cópias (forks) podem criar outra.
+            if [ "$GITHUB_REPOSITORY" = "quicksunshin/Exvent" ]; then
+              echo "::error::Chave de assinatura indisponível. Confira o segredo SENHA_DA_CHAVE."
+              exit 1
+            fi
+            keytool -genkeypair -keystore "$key" -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Exvent"
+          fi
+          found=$(keytool -list -v -keystore "$key" -storepass android | grep SHA256: | head -1)
+          echo "$found"
+          if [ "$GITHUB_REPOSITORY" = "quicksunshin/Exvent" ]; then
+            echo "$found" | grep -qF "$original"
+            if [ ! -f chave.enc ] && [ -n "$SENHA" ]; then
+              if [ ${#SENHA} -lt 20 ]; then
+                echo "::error::SENHA_DA_CHAVE precisa ter pelo menos 20 caracteres."
+                exit 1
+              fi
+              openssl enc $cipher -salt -in "$key" -out chave.enc -pass env:SENHA
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add chave.enc
+              git commit -m "Guarda a chave de assinatura cifrada [skip ci]"
+              git push
+              echo "::notice::Cópia cifrada da chave guardada no repositório."
+            fi
+          fi
+          echo "FREIO_KEYSTORE=$key" >> "$GITHUB_ENV"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.14.3
