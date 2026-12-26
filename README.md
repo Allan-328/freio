@@ -45,3 +45,9 @@ Kotlin e Jetpack Compose, em [`app/src/main/java/dev/freio`](app/src/main/java/d
 Cada envio ao GitHub roda os testes e publica um APK em [Releases](../../releases).
 
 > Projeto pessoal em desenvolvimento. Use por sua conta e risco: fechar um app pode atrasar as notificações dele.
+
+## Licença
+
+Copyright (C) 2026 quicksunshin
+
+Software livre sob a [GPL-3.0](LICENSE) ou posterior: pode usar, estudar, modificar e compartilhar. Quem distribuir uma versão modificada precisa abrir o código sob a mesma licença. Não há garantia.
