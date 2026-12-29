@@ -20,6 +20,16 @@ object Shell {
         ).apply { isAccessible = true }
     }
 
+    /*
+     * A saída vai primeiro para um arquivo e só depois para o app. Ligado direto ao
+     * app, um dumpsys fica parado quando o app não lê (processo congelado), e com ele
+     * o system_server, que escreve segurando a trava global: o watchdog então
+     * reinicia o Android.
+     */
+    private const val VIA_FILE =
+        "f=/data/local/tmp/.exvent.\$\$; \"\$@\" >\"\$f\" 2>&1 </dev/null; c=\$?; " +
+            "exec 3<\"\$f\"; rm -f \"\$f\"; cat <&3; exit \$c"
+
     fun ready(): Boolean = runCatching {
         Shizuku.pingBinder() && !Shizuku.isPreV11() &&
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
@@ -28,7 +38,9 @@ object Shell {
     /** Bloqueia: chamar fora da main thread. Devolve (código de saída, saída). */
     fun exec(vararg cmd: String): Pair<Int, String> = runCatching {
         check(ready()) { "Shizuku não está pronto" }
-        val process = newProcess.invoke(null, arrayOf(*cmd), null, null) as Process
+        val process = newProcess.invoke(
+            null, arrayOf("sh", "-c", VIA_FILE, "sh", *cmd), null, null
+        ) as Process
         val out = StringBuffer()
         val err = StringBuffer()
         fun drain(stream: InputStream, into: StringBuffer) = thread(isDaemon = true) {
