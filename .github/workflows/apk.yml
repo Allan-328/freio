@@ -77,4 +77,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/release/app-release.apk Exvent.apk
-          gh release create "v0.11-${{ github.run_number }}" Exvent.apk --title "Exvent 0.11 (${{ github.run_number }})" --notes "APK de teste"
+          v=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          gh release create "v$v-${{ github.run_number }}" Exvent.apk --title "Exvent $v (${{ github.run_number }})" --notes "APK de teste"

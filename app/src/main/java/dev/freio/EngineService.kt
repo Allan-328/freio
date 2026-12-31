@@ -24,6 +24,9 @@ class EngineService : Service() {
     private var connected = true
     private var downSince = 0L
     private var warned = false
+    private var seenReady = false
+    private var lost = false
+    private var rounds = 0
 
     // Com a tela apagada, segura a CPU só até os tempos limite vencerem
     private val screen = object : BroadcastReceiver() {
@@ -55,6 +58,7 @@ class EngineService : Service() {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
         })
+        ShizukuLog.add(this, "Motor iniciado")
         executor.scheduleWithFixedDelay(
             {
                 runCatching {
@@ -65,10 +69,27 @@ class EngineService : Service() {
                         getSystemService(NotificationManager::class.java).notify(1, notice(ready))
                     }
                     watch(ready)
-                    Engine.tick(applicationContext)
+                    track(ready)
+                    // Tela apagada: os limites são de minutos, basta olhar a cada 15 s
+                    val awake = getSystemService(PowerManager::class.java).isInteractive
+                    if (awake || rounds++ % 5 == 0) Engine.tick(applicationContext)
                 }
             }, 1, 3, TimeUnit.SECONDS
         )
+    }
+
+    private fun track(ready: Boolean) {
+        if (ready) {
+            if (lost) {
+                ShizukuLog.add(this, "Shizuku voltou")
+                ShizukuLog.captureCause(this)
+            }
+            seenReady = true
+            lost = false
+        } else if (seenReady && !lost) {
+            lost = true
+            ShizukuLog.add(this, "Shizuku caiu")
+        }
     }
 
     /** Só avisa depois de um minuto fora: logo após ligar o celular ele ainda está subindo. */

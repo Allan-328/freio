@@ -146,5 +146,14 @@ fun protectedPackages(context: Context): Set<String> {
         context.packageName, "moe.shizuku.privileged.api", launcher, keyboard,
         "android", "com.android.systemui", "com.android.settings", "com.android.phone",
         "com.google.android.gms"
-    ) + accessibility
+    ) + accessibility + providers(context)
 }
+
+/** Fornecedores de dados do Android (contatos, downloads...) não são apps para fechar. */
+private fun providers(context: Context): List<String> = providerCache
+    ?: context.packageManager.getInstalledPackages(0).map { it.packageName }
+        .filter { it.startsWith("com.android.providers.") }
+        .also { providerCache = it }
+
+// Só mudam com atualização do sistema, e o motor consulta isso a cada rodada
+@Volatile private var providerCache: List<String>? = null

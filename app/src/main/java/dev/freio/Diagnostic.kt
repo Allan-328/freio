@@ -119,8 +119,12 @@ suspend fun fullReport(context: Context, summary: String): String {
         out.appendLine("$pkg: ${s.text} ${s.at?.let { duration((it - now).coerceAtLeast(0)) }.orEmpty()}")
     }
     out.appendLine("\n=== registro ===\n" + prefs.text("log"))
+    out.appendLine("\n=== quedas do Shizuku ===\n" + prefs.text("shizukuLog"))
+    out.appendLine("\n=== logcat na última volta do Shizuku ===\n" + prefs.text("shizukuCause"))
     out.appendLine("\n=== histórico ===\n" + prefs.text("events").lines().take(60).joinToString("\n"))
     listOf(
+        "reinícios do sistema" to
+            "dumpsys dropbox | grep -E 'system_server_watchdog|SYSTEM_RESTART' | tail -n 20",
         "atividades" to "dumpsys activity activities | grep -E 'Resumed|Task\\{|ActivityRecord\\{|mode='",
         "recentes" to "dumpsys activity recents | grep -E 'Recent #|realActivity|mActivityComponent'",
         "mídia" to "dumpsys media_session | grep -E 'package=|PlaybackState|active='",
